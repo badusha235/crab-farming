@@ -19,7 +19,7 @@
     'Other'
   ];
 
-  var TABS = ['inventory', 'boxes', 'harvest', 'monitor', 'info'];
+  var TABS = ['inventory', 'boxes', 'harvest', 'monitor', 'info', 'parameters'];
   var COLORS = ['#1B7F9E', '#C8361F', '#4C8A25', '#8A5CC2', '#C98A00', '#4B5D67'];
   var RANGES = [['24 hours', 864e5], ['7 days', 7 * 864e5], ['30 days', 30 * 864e5]];
 
@@ -3123,6 +3123,7 @@
     renderInventoryTable();
     renderHarvestTable();
     renderMonitor();
+    renderParameters();
   }
 
   function route() {
@@ -3144,6 +3145,7 @@
     else if (S.tab === 'harvest') renderHarvestTable();
     else if (S.tab === 'monitor') renderMonitor();
     else if (S.tab === 'info') renderInfoChat();
+    else if (S.tab === 'parameters') renderParameters();
   }
 
   /* ---------- Data Loader ---------- */
@@ -3516,9 +3518,215 @@
     window.addEventListener('hashchange', route);
   }
 
+  /* ---------- Dynamic Parameters Section ---------- */
+  var paramTargetCount = 30;
+  var paramCustomEdited = false;
+
+  function fmtNum(val, decimals) {
+    var d = (typeof decimals === 'number') ? decimals : 1;
+    var n = Number(val);
+    if (!isFinite(n)) return '0';
+    return n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
+  }
+
+  function deltaBadge(val, baseVal, unit) {
+    var diff = val - baseVal;
+    if (Math.abs(diff) < 0.001) return '<span class="param-delta same">Baseline (30 crabs)</span>';
+    var sign = diff > 0 ? '+' : '';
+    var cls = diff > 0 ? 'up' : 'down';
+    return '<span class="param-delta ' + cls + '">' + sign + fmtNum(diff, 2) + ' ' + unit + ' vs 30-crab base</span>';
+  }
+
+  function getStockedCrabCount() {
+    var boxes = S.boxes || {};
+    var count = 0;
+    Object.keys(boxes).forEach(function (k) {
+      var b = boxes[k];
+      if (b && b.status && b.status !== 'dead') count++;
+    });
+    return count;
+  }
+
+  function renderParameters() {
+    var input = $('#param-crab-count');
+    if (!input) return;
+
+    var crabs = Math.max(1, parseInt(input.value, 10) || 30);
+    paramTargetCount = crabs;
+    var scale = crabs / 30;
+    var waterL = crabs * (1000 / 30); // 1000L per 30 crabs
+
+    var badge = $('#param-scale-badge');
+    if (badge) {
+      badge.textContent = scale.toFixed(2) + '× Baseline (' + crabs + ' crabs · ' + fmtNum(waterL, 0) + ' L)';
+    }
+
+    var banner = $('#param-delta-banner');
+    if (banner) {
+      if (crabs === 30) {
+        banner.innerHTML = '<strong>At 30-crab baseline:</strong> Using standard 1,000 L system (6,000 LPH pump, 90 LPM aeration, 300 L mechanical + 600 L bio filter, 10–15 kg MBBR).';
+      } else {
+        var dir = crabs > 30 ? 'Increasing' : 'Decreasing';
+        var pct = Math.round((scale - 1) * 100);
+        var pctStr = (pct > 0 ? '+' : '') + pct + '%';
+        banner.innerHTML = '<strong>' + dir + ' to ' + crabs + ' crabs (' + pctStr + '):</strong> Update Tank Volume to <strong>' + fmtNum(waterL, 0) + ' L</strong>, Pump to <strong>' + fmtNum(crabs * 200, 0) + ' LPH</strong>, Aeration to <strong>' + fmtNum(crabs * 3, 0) + ' LPM</strong>, Bio Filter to <strong>' + fmtNum(scale * 600, 0) + ' L</strong>, and MBBR to <strong>' + fmtNum(scale * 10, 1) + '–' + fmtNum(scale * 15, 1) + ' kg</strong>.';
+      }
+    }
+
+    // 1. Equipment & Filtration
+    var eqGrid = $('#param-equipment-grid');
+    if (eqGrid) {
+      var pumpLph = crabs * 200; // 6000 LPH / 30 crabs = 200 LPH/crab (SunSun JTP 5800)
+      var pumpW = scale * 75;
+      var airLpm = crabs * 3; // 3 LPM per crab
+      var motorLpm = scale * 60; // 60 LPM 60W motor baseline
+      var mechL = scale * 300;
+      var mechUnitL = scale * 210;
+      var bioL = scale * 600;
+      var mbbrMin = scale * 10;
+      var mbbrMax = scale * 15;
+
+      eqGrid.innerHTML = [
+        '<div class="param-card"><span class="param-card-label">Water Volume</span><span class="param-card-val">' + fmtNum(waterL, 0) + ' L</span><span class="param-card-sub">Baseline: 1,000 L / 30 crabs (~33.3 L/crab)</span>' + deltaBadge(waterL, 1000, 'L') + '</div>',
+        '<div class="param-card"><span class="param-card-label">Submersible Pump</span><span class="param-card-val">' + fmtNum(pumpLph, 0) + ' LPH</span><span class="param-card-sub">~' + fmtNum(pumpW, 0) + ' W · 200 LPH/crab (e.g. SunSun JTP 5800)</span>' + deltaBadge(pumpLph, 6000, 'LPH') + '</div>',
+        '<div class="param-card"><span class="param-card-label">Aeration Required</span><span class="param-card-val">' + fmtNum(airLpm, 0) + ' LPM</span><span class="param-card-sub">3 L/min/crab (Motor base: ' + fmtNum(motorLpm, 0) + ' LPM · ' + fmtNum(scale * 60, 0) + ' W)</span>' + deltaBadge(airLpm, 90, 'LPM') + '</div>',
+        '<div class="param-card"><span class="param-card-label">Mechanical Filter</span><span class="param-card-val">' + fmtNum(mechL, 0) + ' L</span><span class="param-card-sub">Multi-stage bio-sponge &amp; mesh (' + fmtNum(mechUnitL, 0) + ' L unit, clean weekly)</span>' + deltaBadge(mechL, 300, 'L') + '</div>',
+        '<div class="param-card"><span class="param-card-label">Biological Filter</span><span class="param-card-val">' + fmtNum(bioL, 0) + ' L</span><span class="param-card-sub">Baseline: 600 L / 30 crabs</span>' + deltaBadge(bioL, 600, 'L') + '</div>',
+        '<div class="param-card"><span class="param-card-label">MBBR Media</span><span class="param-card-val">' + fmtNum(mbbrMin, 1) + '–' + fmtNum(mbbrMax, 1) + ' kg</span><span class="param-card-sub">Baseline: 10–15 kg (or half crab biomass)</span>' + deltaBadge(mbbrMin, 10, 'kg') + '</div>'
+      ].join('');
+    }
+
+    // 2. Water Quality Targets & Regulation
+    var wqVol = $('#param-wq-vol');
+    var wqVolTh = $('#param-wq-vol-th');
+    if (wqVol) wqVol.textContent = fmtNum(waterL, 0) + ' L';
+    if (wqVolTh) wqVolTh.textContent = fmtNum(waterL, 0) + ' L';
+
+    var wqBody = $('#param-wq-body');
+    if (wqBody) {
+      var nahco3 = scale * 100;
+      var vinegar = scale * 80;
+      var bacteria = scale * 10;
+      wqBody.innerHTML = [
+        '<tr><td><strong>pH</strong></td><td>8.0 – 8.8</td><td>Increase 1 unit: <code>NaHCO3</code><br>Decrease 1 unit: <code>Vinegar</code></td><td><strong>' + fmtNum(nahco3, 0) + ' g</strong> NaHCO3<br><strong>' + fmtNum(vinegar, 0) + ' ml</strong> Vinegar</td></tr>',
+        '<tr><td><strong>Salinity</strong></td><td>5 – 30 ppt (Ideal: 15 ppt)</td><td>Artificial Sea Water mix</td><td>See Salting section below</td></tr>',
+        '<tr><td><strong>Alkalinity</strong></td><td>180 ppm</td><td><code>NaHCO3</code></td><td>Buffer with NaHCO3</td></tr>',
+        '<tr><td><strong>Ammonia</strong></td><td>0.01 ppm</td><td>Biological Filtration, MBBR</td><td><strong>' + fmtNum(mbbrMin, 1) + '–' + fmtNum(mbbrMax, 1) + ' kg</strong> MBBR (½ crab biomass)</td></tr>',
+        '<tr><td><strong>Nitrate</strong></td><td>15 ppm</td><td>Nitrification Bacteria</td><td><strong>' + fmtNum(bacteria, 1) + ' g</strong> bacteria</td></tr>',
+        '<tr><td><strong>Nitrite</strong></td><td>10 ppm</td><td>Nitrification Bacteria</td><td><strong>' + fmtNum(bacteria, 1) + ' g</strong> bacteria</td></tr>',
+        '<tr><td><strong>Turbidity</strong></td><td>200</td><td>Coagulant + Mechanical filter</td><td>Clean sponges weekly</td></tr>',
+        '<tr><td><strong>Dissolved Oxygen</strong></td><td>6 ppm</td><td>Continuous Aeration (3 LPM/crab)</td><td><strong>' + fmtNum(airLpm, 0) + ' LPM</strong> total</td></tr>',
+        '<tr><td><strong>Temperature</strong></td><td>26 – 30 °C</td><td>Chiller or Heater</td><td>Maintain stable temp</td></tr>'
+      ].join('');
+    }
+
+    // 3. Water Making Flow (pH Check -> Chlorination -> Dechlorination -> Salting)
+    var flowGrid = $('#param-water-flow-grid');
+    if (flowGrid) {
+      var bleachG = scale * 100;
+      var bucketL = scale * 10;
+      flowGrid.innerHTML = [
+        '<div class="params-info-item"><strong>Step 1 · pH Check (Target: 8.0 – 8.8)</strong>Increase 1 unit: <strong>' + fmtNum(nahco3, 0) + ' g NaHCO3</strong> (100 g / 1,000 L)<br>Decrease 1 unit: <strong>' + fmtNum(vinegar, 0) + ' ml Vinegar</strong> (80 ml / 1,000 L)</div>',
+        '<div class="params-info-item"><strong>Step 2 · Chlorination</strong>Use <strong>' + fmtNum(bleachG, 0) + ' g</strong> bleaching powder (65% active chlorine) in ' + fmtNum(waterL, 0) + ' L. Dissolve in <strong>' + fmtNum(bucketL, 1) + ' L</strong> water, filter through fine cloth, aerate, rest <strong>12–24 hrs</strong>.</div>',
+        '<div class="params-info-item"><strong>Step 3 · Dechlorination</strong>Use <strong>Sodium Thiosulfate (1.6 mg per mg chlorine)</strong>. Mix &amp; aerate for <strong>2–4 hrs</strong>. Confirm <strong>0 ppm</strong> chlorine before adding crabs.</div>',
+        '<div class="params-info-item"><strong>Step 4 · Salting (Artificial Sea Water)</strong>Mix <strong>' + fmtNum(scale * 1.5, 2) + ' kg</strong> MgSO4, <strong>' + fmtNum(scale * 1.2, 2) + ' kg</strong> MgCl2, <strong>' + fmtNum(scale * 300, 0) + ' g</strong> KCl, <strong>' + fmtNum(scale * 500, 0) + ' g</strong> CaCl2, <strong>' + fmtNum(scale * 15, 2) + ' kg</strong> NaCl. Wait <strong>4 days</strong>.</div>'
+      ].join('');
+    }
+
+    // 4. Salting (Artificial Sea Water)
+    var saltGrid = $('#param-salting-grid');
+    if (saltGrid) {
+      var mgso4 = scale * 1.5;
+      var mgcl2 = scale * 1.2;
+      var kcl = scale * 300;
+      var cacl2 = scale * 500;
+      var nacl = scale * 15;
+      saltGrid.innerHTML = [
+        '<div class="param-card"><span class="param-card-label">MgSO4 (Magnesium Sulphate)</span><span class="param-card-val">' + fmtNum(mgso4, 2) + ' kg</span><span class="param-card-sub">Base: 1.5 kg / 1,000 L</span></div>',
+        '<div class="param-card"><span class="param-card-label">MgCl2 (Magnesium Chloride)</span><span class="param-card-val">' + fmtNum(mgcl2, 2) + ' kg</span><span class="param-card-sub">Base: 1.2 kg / 1,000 L</span></div>',
+        '<div class="param-card"><span class="param-card-label">KCl (Potassium Chloride)</span><span class="param-card-val">' + fmtNum(kcl, 0) + ' g</span><span class="param-card-sub">Base: 300 g / 1,000 L</span></div>',
+        '<div class="param-card"><span class="param-card-label">CaCl2 (Calcium Chloride)</span><span class="param-card-val">' + fmtNum(cacl2, 0) + ' g</span><span class="param-card-sub">Base: 500 g / 1,000 L</span></div>',
+        '<div class="param-card"><span class="param-card-label">NaCl (Sodium Chloride)</span><span class="param-card-val">' + fmtNum(nacl, 2) + ' kg</span><span class="param-card-sub">Base: 15 kg / 1,000 L · Wait 4 days after mixing</span></div>'
+      ].join('');
+    }
+
+    // 4. Chlorination & Dechlorination
+    var chlCard = $('#param-chlorine-card');
+    if (chlCard) {
+      var bleachG = scale * 100;
+      var bucketL = scale * 10;
+      chlCard.innerHTML = [
+        '<div class="params-info-item"><strong>1. Chlorination Dosage</strong>Use <strong>' + fmtNum(bleachG, 0) + ' g</strong> of bleaching powder (65% active chlorine) for ' + fmtNum(waterL, 0) + ' L. Dissolve in <strong>' + fmtNum(bucketL, 1) + ' L</strong> water, filter through fine cloth, pour into tank while aerating, and rest <strong>12–24 hours</strong>.</div>',
+        '<div class="params-info-item"><strong>2. Dechlorination</strong>Use <strong>Sodium Thiosulfate (1.6 mg per mg of chlorine)</strong>. Add while aerating for <strong>2–4 hours</strong>.</div>',
+        '<div class="params-info-item"><strong>3. Final Testing</strong>Ensure chlorine levels are <strong>0 ppm</strong> before introducing mud crabs.</div>'
+      ].join('');
+    }
+
+    // 5. Quarantine & Mechanical Filter
+    var qCard = $('#param-quarantine-card');
+    if (qCard) {
+      qCard.innerHTML = [
+        '<div class="params-info-item"><strong>Crab Quarantine</strong><strong>1 pinch</strong> in <strong>10 L</strong> water (<strong>2 ppm</strong> = 2 mg in 1 L).</div>',
+        '<div class="params-info-item"><strong>Mechanical Filter Setup</strong>Volume: <strong>' + fmtNum(scale * 210, 0) + ' L</strong> multi-stage filter (bio-sponge, mesh layers, fine screens) compatible with 5,000+ LPH pump. Clean filter sponges <strong>weekly</strong>.</div>'
+      ].join('');
+    }
+  }
+
+  function initParametersEvents() {
+    var input = $('#param-crab-count');
+    var dec = $('#param-dec');
+    var inc = $('#param-inc');
+    var useStocked = $('#param-use-stocked');
+    var useBoxes = $('#param-use-boxes');
+
+    if (input) {
+      input.addEventListener('input', function () {
+        paramCustomEdited = true;
+        renderParameters();
+      });
+    }
+    if (dec) {
+      dec.addEventListener('click', function () {
+        paramCustomEdited = true;
+        if (input) input.value = Math.max(1, (parseInt(input.value, 10) || 30) - 5);
+        renderParameters();
+      });
+    }
+    if (inc) {
+      inc.addEventListener('click', function () {
+        paramCustomEdited = true;
+        if (input) input.value = Math.min(5000, (parseInt(input.value, 10) || 30) + 5);
+        renderParameters();
+      });
+    }
+    if (useStocked) {
+      useStocked.addEventListener('click', function () {
+        paramCustomEdited = true;
+        if (input) input.value = Math.max(1, getStockedCrabCount() || 1);
+        renderParameters();
+      });
+    }
+    if (useBoxes) {
+      useBoxes.addEventListener('click', function () {
+        paramCustomEdited = true;
+        var totalBoxes = (S.settings && S.settings.box_count) ? Number(S.settings.box_count) : 30;
+        if (input) input.value = Math.max(1, totalBoxes);
+        renderParameters();
+      });
+    }
+    document.querySelectorAll('[data-param-count]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        paramCustomEdited = true;
+        if (input) input.value = btn.getAttribute('data-param-count');
+        renderParameters();
+      });
+    });
+  }
+
   // Initial startup
   async function startApp() {
     initEvents();
+    initParametersEvents();
 
     if (!window.CrabApi.isLoggedIn()) {
       showLoginView();

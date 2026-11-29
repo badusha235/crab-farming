@@ -89,6 +89,7 @@
     <a href="#harvest" data-tab="harvest">Harvest</a>
     <a href="#monitor" data-tab="monitor">Monitor<span class="alert-dot" id="mon-dot" hidden></span></a>
     <a href="#info" data-tab="info">Community</a>
+    <a href="#parameters" data-tab="parameters">Parameters</a>
   </nav>
 
   <!-- 1. INVENTORY VIEW -->
@@ -461,6 +462,105 @@
             <input type="text" class="info-chat-input" id="info-dm-input" placeholder="Write a private message..." autocomplete="off">
             <button type="submit" class="btn primary" id="info-dm-send">Send</button>
           </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. PARAMETERS VIEW -->
+  <section class="view" id="view-parameters" hidden>
+    <div class="params-shell">
+      <div class="params-ctrl-card">
+        <div class="params-ctrl-head">
+          <div>
+            <h2 style="margin:0;font-size:18px;font-weight:700">Dynamic Aquaculture Parameters</h2>
+            <p class="muted" style="margin:2px 0 0;font-size:13px">All equipment, filtration, salting, and dosing values scale automatically with your crab / box count (Baseline: 30 crabs · 1,000 L)</p>
+          </div>
+          <span class="control-status-pill active" id="param-scale-badge">1.00× Baseline (30 crabs)</span>
+        </div>
+
+        <div class="params-ctrl-bar">
+          <div class="params-count-box">
+            <label class="lbl" for="param-crab-count">Target Crabs / Boxes</label>
+            <div class="params-count-input-row">
+              <button type="button" class="btn small" id="param-dec" aria-label="Decrease crab count">−</button>
+              <input id="param-crab-count" type="number" min="1" max="5000" step="1" value="30">
+              <button type="button" class="btn small" id="param-inc" aria-label="Increase crab count">+</button>
+            </div>
+          </div>
+          <div class="chips" id="param-presets" role="group" aria-label="Quick crab count presets">
+            <button type="button" class="chip" data-param-count="30">30 (Baseline)</button>
+            <button type="button" class="chip" data-param-count="60">60</button>
+            <button type="button" class="chip" data-param-count="90">90</button>
+            <button type="button" class="chip" data-param-count="120">120</button>
+          </div>
+        </div>
+
+        <div class="params-delta-banner" id="param-delta-banner"></div>
+      </div>
+
+      <!-- 1. System Equipment & Sizing -->
+      <div class="params-section">
+        <div class="params-sec-head">
+          <h3>⚙️ System Equipment &amp; Filtration Sizing</h3>
+          <span class="muted" style="font-size:12px">Scaled from 30-crab unit setup</span>
+        </div>
+        <div class="params-grid" id="param-equipment-grid"></div>
+      </div>
+
+      <!-- 2. Water Quality Parameters & Regulation -->
+      <div class="params-section">
+        <div class="params-sec-head">
+          <h3>💧 Water Quality Targets &amp; Regulation</h3>
+          <span class="muted" style="font-size:12px">Dosing quantities scaled to <strong id="param-wq-vol">1,000 L</strong> tank volume</span>
+        </div>
+        <div class="tablewrap">
+          <table class="t" style="min-width:640px">
+            <thead>
+              <tr>
+                <th>Parameter</th>
+                <th>Target Range</th>
+                <th>Regulation / Action</th>
+                <th>Scaled Dosage (for <span id="param-wq-vol-th">1,000 L</span>)</th>
+              </tr>
+            </thead>
+            <tbody id="param-wq-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 3. Water Making Flow: pH Check -> Chlorination -> Dechlorination -> Salting -->
+      <div class="params-section">
+        <div class="params-sec-head">
+          <h3>🌊 Water Making Flow</h3>
+          <span class="muted" style="font-size:12px">Step 1: pH Check → Step 2: Chlorination → Step 3: Dechlorination → Step 4: Salting</span>
+        </div>
+        <div class="params-flow-grid" id="param-water-flow-grid"></div>
+      </div>
+
+      <!-- 4. Salting (Artificial Sea Water) -->
+      <div class="params-section">
+        <div class="params-sec-head">
+          <h3>🧂 Salting — Artificial Sea Water</h3>
+          <span class="muted" style="font-size:12px">Mix all ingredients &amp; wait for 4 days</span>
+        </div>
+        <div class="params-grid" id="param-salting-grid"></div>
+      </div>
+
+      <!-- 4. Chlorination, Dechlorination & Quarantine -->
+      <div class="params-two-col">
+        <div class="params-section">
+          <div class="params-sec-head">
+            <h3>🧪 Chlorination &amp; Dechlorination</h3>
+          </div>
+          <div id="param-chlorine-card" class="params-info-list"></div>
+        </div>
+
+        <div class="params-section">
+          <div class="params-sec-head">
+            <h3>🦀 Crab Quarantine &amp; Mechanical Filter</h3>
+          </div>
+          <div id="param-quarantine-card" class="params-info-list"></div>
         </div>
       </div>
     </div>
