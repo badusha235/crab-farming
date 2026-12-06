@@ -169,7 +169,10 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 .tile .st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .tile .meta { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile .meta b { font-weight: 600; font-size: 14px; }
-.tile .bn { font-size: 11px; color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .bn { font-size: 11px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 6px; min-width: 0; }
+.tile .bn-txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .feed-amt { color: #0284c7; font-weight: 700; flex-shrink: 0; }
+body.theme-night .tile .feed-amt { color: #38bdf8; }
 .tile.empty { background: var(--surface); border-style: dashed; border-color: var(--e-dot); color: var(--muted); }
 .tile.empty .st::before { background: transparent; border: 1.5px solid currentColor; }
 
@@ -1650,4 +1653,13 @@ body.theme-night .param-delta.down {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
+}
+
+.tile .meta .feed-amt {
+  color: #0284c7;
+  font-weight: 700;
+}
+
+body.theme-night .tile .meta .feed-amt {
+  color: #38bdf8;
 }

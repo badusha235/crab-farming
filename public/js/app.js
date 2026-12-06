@@ -382,10 +382,21 @@
       tile.appendChild(topRow);
       tile.appendChild(meta);
 
-      if (rec && rec.batch_no) {
+      var hasFeed = rec && rec.status !== 'dead' && d && d.cur > 0;
+      if ((rec && rec.batch_no) || hasFeed) {
         var bnl = document.createElement('div');
         bnl.className = 'bn';
-        bnl.textContent = rec.batch_no;
+        var bnText = document.createElement('span');
+        bnText.className = 'bn-txt';
+        bnText.textContent = (rec && rec.batch_no) ? rec.batch_no : '';
+        bnl.appendChild(bnText);
+        if (hasFeed) {
+          var feedSpan = document.createElement('span');
+          feedSpan.className = 'feed-amt';
+          feedSpan.textContent = (d.cur * 0.05).toFixed(1).replace(/\.0$/, '') + ' g';
+          feedSpan.title = 'Daily feed (5% of body weight)';
+          bnl.appendChild(feedSpan);
+        }
         tile.appendChild(bnl);
       }
 
