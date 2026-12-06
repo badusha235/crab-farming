@@ -3585,6 +3585,8 @@
       var bioL = scale * 600;
       var mbbrMin = scale * 10;
       var mbbrMax = scale * 15;
+      var uvW = scale * 25;
+      var uvLph = scale * 1000;
 
       eqGrid.innerHTML = [
         '<div class="param-card"><span class="param-card-label">Water Volume</span><span class="param-card-val">' + fmtNum(waterL, 0) + ' L</span><span class="param-card-sub">Baseline: 1,000 L / 30 crabs (~33.3 L/crab)</span>' + deltaBadge(waterL, 1000, 'L') + '</div>',
@@ -3592,7 +3594,8 @@
         '<div class="param-card"><span class="param-card-label">Aeration Required</span><span class="param-card-val">' + fmtNum(airLpm, 0) + ' LPM</span><span class="param-card-sub">3 L/min/crab (Motor base: ' + fmtNum(motorLpm, 0) + ' LPM · ' + fmtNum(scale * 60, 0) + ' W)</span>' + deltaBadge(airLpm, 90, 'LPM') + '</div>',
         '<div class="param-card"><span class="param-card-label">Mechanical Filter</span><span class="param-card-val">' + fmtNum(mechL, 0) + ' L</span><span class="param-card-sub">Multi-stage bio-sponge &amp; mesh (' + fmtNum(mechUnitL, 0) + ' L unit, clean weekly)</span>' + deltaBadge(mechL, 300, 'L') + '</div>',
         '<div class="param-card"><span class="param-card-label">Biological Filter</span><span class="param-card-val">' + fmtNum(bioL, 0) + ' L</span><span class="param-card-sub">Baseline: 600 L / 30 crabs</span>' + deltaBadge(bioL, 600, 'L') + '</div>',
-        '<div class="param-card"><span class="param-card-label">MBBR Media</span><span class="param-card-val">' + fmtNum(mbbrMin, 1) + '–' + fmtNum(mbbrMax, 1) + ' kg</span><span class="param-card-sub">Baseline: 10–15 kg (or half crab biomass)</span>' + deltaBadge(mbbrMin, 10, 'kg') + '</div>'
+        '<div class="param-card"><span class="param-card-label">MBBR Media</span><span class="param-card-val">' + fmtNum(mbbrMin, 1) + '–' + fmtNum(mbbrMax, 1) + ' kg</span><span class="param-card-sub">Baseline: 10–15 kg (or half crab biomass)</span>' + deltaBadge(mbbrMin, 10, 'kg') + '</div>',
+        '<div class="param-card"><span class="param-card-label">UV Filter</span><span class="param-card-val">' + fmtNum(uvW, 0) + ' W · ' + fmtNum(uvLph, 0) + ' LPH</span><span class="param-card-sub">Baseline: 25 W · 1,000 LPH / 30 crabs</span>' + deltaBadge(uvLph, 1000, 'LPH') + '</div>'
       ].join('');
     }
 

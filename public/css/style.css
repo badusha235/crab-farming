@@ -158,8 +158,8 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 }
 
 .tile {
-  display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
-  text-align: left; padding: 10px 12px; min-height: 96px; min-width: 0;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+  text-align: left; padding: 10px 12px; height: 96px; min-height: 96px; min-width: 0; overflow: hidden;
   border-radius: 10px; border: 1px solid var(--line); background: var(--surface); cursor: pointer;
 }
 .tile:hover { border-color: var(--fg); }
@@ -167,9 +167,9 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 .tile .n { font-family: var(--font-display); font-size: 26px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .tile .st { font-size: 11px; font-weight: 600; letter-spacing: .02em; display: inline-flex; align-items: center; gap: 5px; }
 .tile .st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.tile .meta { font-size: 13px; font-variant-numeric: tabular-nums; }
-.tile .meta b { font-weight: 600; font-size: 15px; }
-.tile .bn { font-size: 12px; color: var(--muted); font-weight: 600; }
+.tile .meta { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile .meta b { font-weight: 600; font-size: 14px; }
+.tile .bn { font-size: 11px; color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile.empty { background: var(--surface); border-style: dashed; border-color: var(--e-dot); color: var(--muted); }
 .tile.empty .st::before { background: transparent; border: 1.5px solid currentColor; }
 
