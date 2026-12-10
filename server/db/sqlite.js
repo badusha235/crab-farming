@@ -164,6 +164,9 @@ async function initSQLite() {
       harvest_date TEXT NOT NULL,
       size TEXT NULL,
       total_weight_g INTEGER NOT NULL,
+      rejected_count INTEGER NOT NULL DEFAULT 0,
+      rejected_weight_g INTEGER NOT NULL DEFAULT 0,
+      rejection_reason TEXT NOT NULL DEFAULT '',
       price_per_kg REAL NULL,
       buyer TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
@@ -214,6 +217,9 @@ async function initSQLite() {
   try {
     await exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone);');
   } catch (e) {}
+  try { await exec('ALTER TABLE harvests ADD COLUMN rejected_count INTEGER NOT NULL DEFAULT 0;'); } catch (e) {}
+  try { await exec('ALTER TABLE harvests ADD COLUMN rejected_weight_g INTEGER NOT NULL DEFAULT 0;'); } catch (e) {}
+  try { await exec("ALTER TABLE harvests ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT '';"); } catch (e) {}
 
   await exec(`
     CREATE TABLE IF NOT EXISTS otps (
@@ -924,13 +930,19 @@ class SQLiteAdapter {
     await exec('BEGIN TRANSACTION');
     try {
       const totalWeightG = parseInt(data.total_weight_g, 10);
+      const rejectedCount = data.rejected_count ? Math.max(0, parseInt(data.rejected_count, 10) || 0) : 0;
+      const rejectedWeightG = data.rejected_weight_g ? Math.max(0, parseInt(data.rejected_weight_g, 10) || 0) : 0;
+      if (rejectedWeightG > totalWeightG) {
+        throw new Error('Rejected weight cannot exceed total weight');
+      }
+      const rejectionReason = String(data.rejection_reason || '').trim();
       const pricePerKg = data.price_per_kg !== null && data.price_per_kg !== undefined && data.price_per_kg !== ''
         ? parseFloat(data.price_per_kg) : null;
 
       const hRes = await run(
-        `INSERT INTO harvests (harvest_date, size, total_weight_g, price_per_kg, buyer, notes)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [data.harvest_date, data.size, totalWeightG, pricePerKg, String(data.buyer || '').trim(), String(data.notes || '').trim()]
+        `INSERT INTO harvests (harvest_date, size, total_weight_g, rejected_count, rejected_weight_g, rejection_reason, price_per_kg, buyer, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [data.harvest_date, data.size, totalWeightG, rejectedCount, rejectedWeightG, rejectionReason, pricePerKg, String(data.buyer || '').trim(), String(data.notes || '').trim()]
       );
       const harvestId = hRes.lastID;
 
@@ -988,13 +1000,17 @@ class SQLiteAdapter {
     const hDate = patch.harvest_date || cur.harvest_date;
     const size = patch.size || cur.size;
     const totalG = patch.total_weight_g !== undefined ? parseInt(patch.total_weight_g, 10) : cur.total_weight_g;
+    const rejCount = patch.rejected_count !== undefined ? Math.max(0, parseInt(patch.rejected_count, 10) || 0) : (cur.rejected_count || 0);
+    const rejG = patch.rejected_weight_g !== undefined ? Math.max(0, parseInt(patch.rejected_weight_g, 10) || 0) : (cur.rejected_weight_g || 0);
+    if (rejG > totalG) throw new Error('Rejected weight cannot exceed total weight');
+    const rejReason = patch.rejection_reason !== undefined ? String(patch.rejection_reason || '').trim() : (cur.rejection_reason || '');
     const priceKg = patch.price_per_kg !== undefined ? (patch.price_per_kg !== null && patch.price_per_kg !== '' ? parseFloat(patch.price_per_kg) : null) : cur.price_per_kg;
     const buyer = patch.buyer !== undefined ? String(patch.buyer).trim() : cur.buyer;
     const notes = patch.notes !== undefined ? String(patch.notes).trim() : cur.notes;
 
     await run(
-      `UPDATE harvests SET harvest_date = ?, size = ?, total_weight_g = ?, price_per_kg = ?, buyer = ?, notes = ? WHERE id = ?`,
-      [hDate, size, totalG, priceKg, buyer, notes, id]
+      `UPDATE harvests SET harvest_date = ?, size = ?, total_weight_g = ?, rejected_count = ?, rejected_weight_g = ?, rejection_reason = ?, price_per_kg = ?, buyer = ?, notes = ? WHERE id = ?`,
+      [hDate, size, totalG, rejCount, rejG, rejReason, priceKg, buyer, notes, id]
     );
 
     return this.getHarvest(id);
@@ -1022,9 +1038,9 @@ class SQLiteAdapter {
     const sql = `
       SELECT i.batch_no, h.harvest_date, i.box_no, i.final_weight_g,
              i.cost AS buying_price,
-             h.price_per_kg * (CAST(h.total_weight_g AS REAL) / 1000.0) * i.final_weight_g
+             h.price_per_kg * (CAST(MAX(0, h.total_weight_g - COALESCE(h.rejected_weight_g, 0)) AS REAL) / 1000.0) * i.final_weight_g
                / SUM(i.final_weight_g) OVER (PARTITION BY h.id) AS selling_price,
-             h.price_per_kg * (CAST(h.total_weight_g AS REAL) / 1000.0) * i.final_weight_g
+             h.price_per_kg * (CAST(MAX(0, h.total_weight_g - COALESCE(h.rejected_weight_g, 0)) AS REAL) / 1000.0) * i.final_weight_g
                / SUM(i.final_weight_g) OVER (PARTITION BY h.id) - i.cost AS profit
       FROM harvest_items i JOIN harvests h ON h.id = i.harvest_id
       WHERE i.batch_no IS NOT NULL

@@ -1466,14 +1466,19 @@
   /* ---------- 3. HARVEST TAB ---------- */
   function renderHarvestStats() {
     var list = S.harvests || [];
-    var totalCrabs = 0, totalG = 0, totalRev = 0, daySum = 0, dayCount = 0;
+    var totalCrabs = 0, totalG = 0, totalRejCrabs = 0, totalRejG = 0, totalRev = 0, daySum = 0, dayCount = 0;
 
     list.forEach(function (h) {
       var items = h.items || [];
       totalCrabs += items.length || 1;
-      totalG += (h.total_weight_g || 0);
+      var rejC = Number(h.rejected_count) || 0;
+      var rejG = Number(h.rejected_weight_g) || 0;
+      var netG = Math.max(0, (h.total_weight_g || 0) - rejG);
+      totalRejCrabs += rejC;
+      totalRejG += rejG;
+      totalG += netG;
       if (h.price_per_kg) {
-        totalRev += (h.total_weight_g / 1000) * h.price_per_kg;
+        totalRev += (netG / 1000) * h.price_per_kg;
       }
       items.forEach(function (i) {
         if (i.stock_date) {
@@ -1496,7 +1501,8 @@
 
     strip('#h-stats', [
       ['Crabs harvested', totalCrabs, ''],
-      ['Total weight', list.length ? (totalG / 1000).toFixed(2) : '–', list.length ? 'kg' : ''],
+      ['Net weight', list.length ? (totalG / 1000).toFixed(2) : '–', list.length ? 'kg' : ''],
+      ['Rejected', totalRejCrabs + (totalRejG > 0 ? ' (' + (totalRejG / 1000).toFixed(2) + ' kg)' : ''), ''],
       ['Revenue', list.length ? fmtMoney(totalRev) : '–', ''],
       ['Avg weight', totalCrabs ? fmtKg(totalG / totalCrabs) : '–', totalCrabs ? 'kg' : ''],
       ['Avg days in box', dayCount ? Math.round(daySum / dayCount) : '–', dayCount ? 'days' : ''],
@@ -1575,7 +1581,7 @@
       return cell;
     }
 
-    var totCrabs = 0, totG = 0, totRev = 0;
+    var totCrabs = 0, totG = 0, totRejG = 0, totRejC = 0, totRev = 0;
     pageLots.forEach(function (h) {
       var tr = document.createElement('tr');
       tr.className = 'clickable-row' + (S.hSelLots[h.id] ? ' selected' : '');
@@ -1614,13 +1620,53 @@
       tr.appendChild(tdDate);
 
       var boxNums = (h.items || []).map(function (i) { return i.box_no; }).sort(function (a, b) { return a - b; });
-      tr.appendChild(td(boxNums.length ? boxNums.join(', ') : '–'));
-      tr.appendChild(td(fmtKg(h.total_weight_g), 'r'));
-      tr.appendChild(td(h.size || '–'));
-      tr.appendChild(td(h.price_per_kg ? String(h.price_per_kg) : '–', 'r'));
+      var rejC = Number(h.rejected_count) || 0;
+      var rejG = Number(h.rejected_weight_g) || 0;
+      var netG = Math.max(0, (h.total_weight_g || 0) - rejG);
 
-      var rev = h.price_per_kg ? (h.total_weight_g / 1000) * h.price_per_kg : 0;
-      tr.appendChild(td(h.price_per_kg ? fmtMoney(rev) : '–', 'r'));
+      var tdBoxes = document.createElement('td');
+      if (boxNums.length) {
+        var boxPill = document.createElement('span');
+        boxPill.className = 'h-pill h-pill-box';
+        boxPill.textContent = boxNums.join(', ');
+        tdBoxes.appendChild(boxPill);
+      } else {
+        tdBoxes.textContent = '–';
+      }
+      tr.appendChild(tdBoxes);
+
+      var tdWeight = td(fmtKg(netG) + ' kg', 'r h-num');
+      tr.appendChild(tdWeight);
+
+      var rejCell = document.createElement('td');
+      rejCell.className = 'r';
+      if (rejC || rejG) {
+        var rejPill = document.createElement('span');
+        rejPill.className = 'h-pill h-pill-rej';
+        rejPill.textContent = rejC ? rejC + ' (' + fmtKg(rejG) + ' kg)' : fmtKg(rejG) + ' kg';
+        if (h.rejection_reason) rejPill.title = h.rejection_reason;
+        rejCell.appendChild(rejPill);
+      } else {
+        rejCell.textContent = '–';
+        rejCell.className = 'r muted';
+      }
+      tr.appendChild(rejCell);
+
+      var tdSize = document.createElement('td');
+      if (h.size) {
+        var szPill = document.createElement('span');
+        szPill.className = 'h-pill h-pill-size';
+        szPill.textContent = h.size;
+        tdSize.appendChild(szPill);
+      } else {
+        tdSize.textContent = '–';
+      }
+      tr.appendChild(tdSize);
+
+      tr.appendChild(td(h.price_per_kg ? '₹' + String(h.price_per_kg) : '–', 'r h-num'));
+
+      var rev = h.price_per_kg ? (netG / 1000) * h.price_per_kg : 0;
+      tr.appendChild(td(h.price_per_kg ? fmtMoney(rev) : '–', 'r h-rev'));
       tr.appendChild(td(h.buyer || ''));
 
       var nFiles = h.files ? h.files.length : 0;
@@ -1655,7 +1701,9 @@
       body.appendChild(tr);
 
       totCrabs += (h.items ? h.items.length : 1);
-      totG += h.total_weight_g;
+      totG += netG;
+      totRejC += rejC;
+      totRejG += rejG;
       totRev += rev;
     });
 
@@ -1665,6 +1713,7 @@
       fTr.appendChild(td('Page Total'));
       fTr.appendChild(td(totCrabs + (totCrabs === 1 ? ' crab' : ' crabs')));
       fTr.appendChild(td(fmtKg(totG), 'r'));
+      fTr.appendChild(td((totRejC || totRejG) ? (totRejC + ' (' + fmtKg(totRejG) + ' kg)') : '–', 'r'));
       fTr.appendChild(td(''));
       fTr.appendChild(td('', 'r'));
       fTr.appendChild(td(fmtMoney(totRev), 'r'));
@@ -1915,6 +1964,7 @@
 
   function calcHarvestLive() {
     var g = kgToG($('#h-g').value);
+    var rejG = kgToG($('#h-rej-g').value) || 0;
     var p = num($('#h-price').value);
     var selBoxes = Object.keys(S.hSel).length;
 
@@ -1925,11 +1975,15 @@
       $('#h-info').textContent = '';
     }
 
+    var netG = g ? Math.max(0, g - rejG) : 0;
     if (selBoxes > 0 && g) {
       parts.push(fmtKg(g / selBoxes) + ' kg per crab');
     }
+    if (g && rejG > 0) {
+      parts.push('Net ' + fmtKg(netG) + ' kg');
+    }
     if (g && p !== null) {
-      parts.push('Revenue ' + fmtMoney((g / 1000) * p));
+      parts.push('Revenue ' + fmtMoney((netG / 1000) * p));
     }
     $('#h-calc').textContent = parts.join(' · ');
   }
@@ -1981,6 +2035,9 @@
     $('#h-grade').value = h ? h.size : '';
     $('#h-g').value = h ? toKg(h.total_weight_g) : '';
     $('#h-price').value = h && h.price_per_kg ? h.price_per_kg : '';
+    $('#h-rej-count').value = h && h.rejected_count ? h.rejected_count : '';
+    $('#h-rej-g').value = h && h.rejected_weight_g ? toKg(h.rejected_weight_g) : '';
+    $('#h-rej-reason').value = h && h.rejection_reason ? h.rejection_reason : '';
     $('#h-buyer').value = h ? h.buyer || '' : '';
     $('#h-notes').value = h ? h.notes || '' : '';
     $('#h-del').hidden = !h;
@@ -1999,6 +2056,9 @@
     var date = $('#h-date').value;
     var size = $('#h-grade').value;
     var g = kgToG($('#h-g').value);
+    var rejC = parseInt($('#h-rej-count').value, 10) || 0;
+    var rejG = kgToG($('#h-rej-g').value) || 0;
+    var rejReason = $('#h-rej-reason').value.trim();
     var p = num($('#h-price').value);
     var buyer = $('#h-buyer').value.trim();
     var notes = $('#h-notes').value.trim();
@@ -2006,6 +2066,9 @@
     if (!size) { toast('Select the crab size.'); $('#h-grade').focus(); return; }
     if (!date) { toast('Pick the harvest date.'); $('#h-date').focus(); return; }
     if (g === null || g <= 0) { toast('Enter the total weight in kg.'); $('#h-g').focus(); return; }
+    if (rejC < 0) { toast('Rejected count cannot be negative.'); $('#h-rej-count').focus(); return; }
+    if (rejG < 0) { toast('Rejected weight cannot be negative.'); $('#h-rej-g').focus(); return; }
+    if (rejG > g) { toast('Rejected weight cannot exceed total weight.'); $('#h-rej-g').focus(); return; }
     if (p !== null && p < 0) { toast('Price per kg cannot be negative.'); $('#h-price').focus(); return; }
 
     var isEdit = !!S.hEditId;
@@ -2024,6 +2087,9 @@
           harvest_date: date,
           size: size,
           total_weight_g: g,
+          rejected_count: rejC,
+          rejected_weight_g: rejG,
+          rejection_reason: rejReason,
           price_per_kg: p,
           buyer: buyer,
           notes: notes
@@ -2034,6 +2100,9 @@
           harvest_date: date,
           size: size,
           total_weight_g: g,
+          rejected_count: rejC,
+          rejected_weight_g: rejG,
+          rejection_reason: rejReason,
           price_per_kg: p,
           buyer: buyer,
           notes: notes
@@ -3438,6 +3507,7 @@
       calcHarvestLive();
     });
     $('#h-price').addEventListener('input', calcHarvestLive);
+    $('#h-rej-g').addEventListener('input', calcHarvestLive);
 
     $('#h-attach').addEventListener('click', function () {
       if (!S.hEditId) {

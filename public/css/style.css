@@ -1663,3 +1663,138 @@ body.theme-night .param-delta.down {
 body.theme-night .tile .meta .feed-amt {
   color: #38bdf8;
 }
+
+/* =========================================================
+   HARVEST TABLE REVAMP
+   ========================================================= */
+#view-harvest .tablewrap {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+  overflow-x: auto;
+}
+
+#view-harvest .t {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+#view-harvest .t thead th {
+  background: rgba(148, 163, 184, 0.08);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+#view-harvest .t tbody td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  font-size: 13.5px;
+}
+
+#view-harvest .t tbody tr:last-child td {
+  border-bottom: none;
+}
+
+#view-harvest .t tbody tr.clickable-row:hover {
+  background: rgba(2, 132, 199, 0.05);
+}
+
+#view-harvest .t tbody tr.selected {
+  background: rgba(2, 132, 199, 0.1);
+}
+
+#view-harvest .t tfoot td {
+  padding: 12px 14px;
+  font-weight: 700;
+  background: rgba(148, 163, 184, 0.08);
+  border-top: 2px solid var(--line);
+}
+
+.h-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.h-rev {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #059669;
+}
+
+.h-pill {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.h-pill-box {
+  background: rgba(2, 132, 199, 0.1);
+  color: #0369a1;
+}
+
+.h-pill-size {
+  background: rgba(100, 116, 139, 0.12);
+  color: var(--ink);
+}
+
+.h-pill-rej {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+
+body.theme-night .h-rev {
+  color: #34d399;
+}
+
+body.theme-night .h-pill-box {
+  background: rgba(56, 189, 248, 0.15);
+  color: #7dd3fc;
+}
+
+body.theme-night .h-pill-rej {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+}
+
+/* Fixed column widths for Harvest tables */
+#h-wrap .t {
+  width: 100%;
+  min-width: 1060px;
+  table-layout: fixed;
+}
+
+#h-wrap .t th:nth-child(1), #h-wrap .t td:nth-child(1) { width: 40px; }
+#h-wrap .t th:nth-child(2), #h-wrap .t td:nth-child(2) { width: 110px; }
+#h-wrap .t th:nth-child(3), #h-wrap .t td:nth-child(3) { width: 105px; }
+#h-wrap .t th:nth-child(4), #h-wrap .t td:nth-child(4) { width: 100px; }
+#h-wrap .t th:nth-child(5), #h-wrap .t td:nth-child(5) { width: 120px; }
+#h-wrap .t th:nth-child(6), #h-wrap .t td:nth-child(6) { width: 95px; }
+#h-wrap .t th:nth-child(7), #h-wrap .t td:nth-child(7) { width: 80px; }
+#h-wrap .t th:nth-child(8), #h-wrap .t td:nth-child(8) { width: 105px; }
+#h-wrap .t th:nth-child(9), #h-wrap .t td:nth-child(9) { width: 130px; }
+#h-wrap .t th:nth-child(10), #h-wrap .t td:nth-child(10) { width: 95px; }
+#h-wrap .t th:nth-child(11), #h-wrap .t td:nth-child(11) { width: 80px; }
+
+#h-wrap .t td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#h-profit-wrap .t {
+  width: 100%;
+  min-width: 760px;
+  table-layout: fixed;
+}

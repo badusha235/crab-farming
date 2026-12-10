@@ -723,6 +723,21 @@ class StorageEngine {
       throw new Error('Total weight must be positive');
     }
 
+    const rejectedCount = data.rejected_count !== null && data.rejected_count !== undefined && data.rejected_count !== ''
+      ? parseInt(data.rejected_count, 10) : 0;
+    if (isNaN(rejectedCount) || rejectedCount < 0) {
+      throw new Error('Rejected count cannot be negative');
+    }
+
+    const rejectedWeightG = data.rejected_weight_g !== null && data.rejected_weight_g !== undefined && data.rejected_weight_g !== ''
+      ? parseInt(data.rejected_weight_g, 10) : 0;
+    if (isNaN(rejectedWeightG) || rejectedWeightG < 0) {
+      throw new Error('Rejected weight cannot be negative');
+    }
+    if (rejectedWeightG > totalWeightG) {
+      throw new Error('Rejected weight cannot exceed total weight');
+    }
+
     const pricePerKg = data.price_per_kg !== null && data.price_per_kg !== undefined && data.price_per_kg !== ''
       ? parseFloat(data.price_per_kg) : null;
     if (pricePerKg !== null && pricePerKg < 0) {
@@ -747,6 +762,9 @@ class StorageEngine {
       harvest_date: data.harvest_date,
       size: data.size,
       total_weight_g: totalWeightG,
+      rejected_count: rejectedCount,
+      rejected_weight_g: rejectedWeightG,
+      rejection_reason: String(data.rejection_reason || '').trim(),
       price_per_kg: pricePerKg,
       buyer: String(data.buyer || '').trim(),
       notes: String(data.notes || '').trim(),
@@ -801,6 +819,20 @@ class StorageEngine {
       const tw = parseInt(patch.total_weight_g, 10);
       if (isNaN(tw) || tw <= 0) throw new Error('Total weight must be positive');
       h.total_weight_g = tw;
+    }
+    if (patch.rejected_count !== undefined) {
+      const rc = patch.rejected_count === null || patch.rejected_count === '' ? 0 : parseInt(patch.rejected_count, 10);
+      if (isNaN(rc) || rc < 0) throw new Error('Rejected count cannot be negative');
+      h.rejected_count = rc;
+    }
+    if (patch.rejected_weight_g !== undefined) {
+      const rw = patch.rejected_weight_g === null || patch.rejected_weight_g === '' ? 0 : parseInt(patch.rejected_weight_g, 10);
+      if (isNaN(rw) || rw < 0) throw new Error('Rejected weight cannot be negative');
+      if (rw > h.total_weight_g) throw new Error('Rejected weight cannot exceed total weight');
+      h.rejected_weight_g = rw;
+    }
+    if (patch.rejection_reason !== undefined) {
+      h.rejection_reason = String(patch.rejection_reason || '').trim();
     }
     if (patch.price_per_kg !== undefined) {
       if (patch.price_per_kg === null || patch.price_per_kg === '') {
@@ -888,7 +920,8 @@ class StorageEngine {
       let profit = null;
 
       if (h.price_per_kg !== null && h.price_per_kg !== undefined && sumWeightLot > 0) {
-        const lotRevenue = h.price_per_kg * (h.total_weight_g / 1000);
+        const netWeightG = Math.max(0, h.total_weight_g - (h.rejected_weight_g || 0));
+        const lotRevenue = h.price_per_kg * (netWeightG / 1000);
         sellingPrice = (lotRevenue * item.final_weight_g) / sumWeightLot;
 
         if (item.cost !== null && item.cost !== undefined) {

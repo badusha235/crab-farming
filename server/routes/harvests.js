@@ -40,9 +40,9 @@ router.get('/:id', async (req, res) => {
 // POST /api/harvests
 router.post('/', async (req, res) => {
   try {
-    const { harvest_date, size, total_weight_g, price_per_kg, buyer, notes, boxes } = req.body;
+    const { harvest_date, size, total_weight_g, price_per_kg, buyer, notes, boxes, rejected_count, rejected_weight_g, rejection_reason } = req.body;
     const harvest = await db.createHarvest(
-      { harvest_date, size, total_weight_g, price_per_kg, buyer, notes },
+      { harvest_date, size, total_weight_g, price_per_kg, buyer, notes, rejected_count, rejected_weight_g, rejection_reason },
       boxes
     );
     res.status(201).json(harvest);

@@ -205,6 +205,7 @@
               <th>Date</th>
               <th>Boxes</th>
               <th class="r">Weight (kg)</th>
+              <th class="r">Rejected</th>
               <th>Size</th>
               <th class="r">&#8377;/kg</th>
               <th class="r">Revenue</th>
@@ -827,6 +828,18 @@
       <div class="field">
         <label class="lbl" for="h-price">Price <small>(&#8377; per kg)</small></label>
         <input id="h-price" type="number" inputmode="decimal" min="0" step="1">
+      </div>
+      <div class="field">
+        <label class="lbl" for="h-rej-count">Rejected crabs <small>(optional)</small></label>
+        <input id="h-rej-count" type="number" inputmode="numeric" min="0" step="1" placeholder="0">
+      </div>
+      <div class="field">
+        <label class="lbl" for="h-rej-g">Rejected weight <small>(kg, optional)</small></label>
+        <input id="h-rej-g" type="number" inputmode="decimal" min="0" step="0.001" placeholder="0">
+      </div>
+      <div class="field full">
+        <label class="lbl" for="h-rej-reason">Rejection reason <small>(optional)</small></label>
+        <input id="h-rej-reason" type="text" placeholder="e.g. Damaged claw, soft shell, dead">
       </div>
       <div class="field full">
         <label class="lbl" for="h-buyer">Buyer</label>
