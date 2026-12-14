@@ -503,7 +503,6 @@
 
     setBoxSheetStatusUI();
     renderBoxGrowthLog();
-    renderBoxMoults();
 
     $('#scrim').hidden = false;
     $('#sheet').hidden = false;
@@ -3355,14 +3354,6 @@
       S.draftBox.weights.push({ weighed_on: d, weight_g: g });
       $('#w-g').value = '';
       renderBoxGrowthLog();
-    });
-
-    $('#btn-moult').addEventListener('click', function () {
-      var t = today();
-      if (S.draftBox.moults.indexOf(t) === -1) {
-        S.draftBox.moults.push(t);
-        renderBoxMoults();
-      }
     });
 
     // Inventory View
