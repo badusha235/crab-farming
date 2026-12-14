@@ -1165,7 +1165,7 @@
     var suggested = nextBatchNumbers(needed, usedMap);
 
     suggested.forEach(function (v) {
-      RC.rows.push({ bn: v, g: '', price: '', sex: '' });
+      RC.rows.push({ bn: v, g: '', price: '', expDays: '', sex: '' });
     });
   }
 
@@ -1218,6 +1218,14 @@
       var inP = document.createElement('input'); inP.type = 'number'; inP.inputMode = 'decimal'; inP.min = '0'; inP.step = '1'; inP.value = r.price;
       inP.addEventListener('input', function () { r.price = inP.value; calcReceiveLive(); });
       fP.appendChild(lP); fP.appendChild(inP); g3.appendChild(fP);
+
+      // Expected days (water to mud)
+      var fExp = document.createElement('div'); fExp.className = 'field';
+      var lExp = document.createElement('label'); lExp.className = 'lbl'; lExp.textContent = 'Expected days';
+      var inExp = document.createElement('input'); inExp.type = 'number'; inExp.inputMode = 'numeric'; inExp.min = '1'; inExp.step = '1'; inExp.value = r.expDays || '';
+      inExp.placeholder = 'e.g. 30';
+      inExp.addEventListener('input', function () { r.expDays = inExp.value; });
+      fExp.appendChild(lExp); fExp.appendChild(inExp); g3.appendChild(fExp);
 
       card.appendChild(g3);
 
@@ -1283,10 +1291,12 @@
     }
 
     var crabsPayload = RC.rows.map(function (r) {
+      var expVal = parseInt(r.expDays, 10);
       return {
         batch_no: r.bn.trim(),
         weight_g: kgToG(r.g),
         price: r.price !== '' ? parseFloat(r.price) : null,
+        expected_days: (isFinite(expVal) && expVal > 0) ? expVal : null,
         sex: r.sex || null,
         species: species
       };
@@ -1453,7 +1463,7 @@
         inp.focus(); return;
       }
       seenBoxes[bNo] = 1;
-      assignments.push({ crab_id: c.id, box_no: bNo, expected_days: expDays });
+      assignments.push({ crab_id: c.id, box_no: bNo, expected_days: expDays || c.expected_days || null });
     }
 
     try {

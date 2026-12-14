@@ -110,6 +110,7 @@ async function initSQLite() {
       sex TEXT NULL,
       weight_g INTEGER NOT NULL,
       price REAL NULL,
+      expected_days INTEGER NULL,
       status TEXT NOT NULL DEFAULT 'stock',
       moved_to_box INTEGER NULL,
       moved_date TEXT NULL,
@@ -222,6 +223,7 @@ async function initSQLite() {
   try { await exec('ALTER TABLE harvests ADD COLUMN rejected_weight_g INTEGER NOT NULL DEFAULT 0;'); } catch (e) {}
   try { await exec("ALTER TABLE harvests ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT '';"); } catch (e) {}
   try { await exec('ALTER TABLE boxes ADD COLUMN expected_days INTEGER NULL;'); } catch (e) {}
+  try { await exec('ALTER TABLE inventory_crabs ADD COLUMN expected_days INTEGER NULL;'); } catch (e) {}
 
   await exec(`
     CREATE TABLE IF NOT EXISTS otps (
@@ -563,12 +565,14 @@ class SQLiteAdapter {
         const weightG = parseInt(c.weight_g, 10);
         const price = c.price !== null && c.price !== undefined && c.price !== '' ? parseFloat(c.price) : null;
         const sex = c.sex === 'M' || c.sex === 'F' ? c.sex : null;
+        const expDays = c.expected_days !== null && c.expected_days !== undefined && c.expected_days !== ''
+          ? Math.max(1, parseInt(c.expected_days, 10) || 0) : null;
         const notes = c.notes ? String(c.notes).trim() : '';
 
         const cRes = await run(
-          `INSERT INTO inventory_crabs (delivery_id, batch_no, species, sex, weight_g, price, status, notes)
-           VALUES (?, ?, ?, ?, ?, ?, 'stock', ?)`,
-          [deliveryId, bn, species, sex, weightG, price, notes]
+          `INSERT INTO inventory_crabs (delivery_id, batch_no, species, sex, weight_g, price, expected_days, status, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'stock', ?)`,
+          [deliveryId, bn, species, sex, weightG, price, expDays, notes]
         );
 
         await run('INSERT OR IGNORE INTO batch_numbers_in_use (batch_no) VALUES (?)', [bn]);
@@ -710,7 +714,8 @@ class SQLiteAdapter {
         const batchLabel = del ? `${del.seller} · ${del.received_date}` : 'Stocked';
 
         const expDays = (a.expected_days !== undefined && a.expected_days !== null && a.expected_days !== '')
-          ? Math.max(1, parseInt(a.expected_days, 10) || 0) : null;
+          ? Math.max(1, parseInt(a.expected_days, 10) || 0)
+          : (crab.expected_days || null);
 
         await run(
           `INSERT INTO boxes (box_no, status, size, species, sex, batch_no, cost, source, stock_date, initial_weight_g, expected_days, notes)
