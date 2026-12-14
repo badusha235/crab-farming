@@ -130,6 +130,7 @@ async function initSQLite() {
       source TEXT NOT NULL DEFAULT '',
       stock_date TEXT NOT NULL,
       initial_weight_g INTEGER NOT NULL,
+      expected_days INTEGER NULL,
       end_date TEXT NULL,
       notes TEXT NOT NULL DEFAULT '',
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -220,6 +221,7 @@ async function initSQLite() {
   try { await exec('ALTER TABLE harvests ADD COLUMN rejected_count INTEGER NOT NULL DEFAULT 0;'); } catch (e) {}
   try { await exec('ALTER TABLE harvests ADD COLUMN rejected_weight_g INTEGER NOT NULL DEFAULT 0;'); } catch (e) {}
   try { await exec("ALTER TABLE harvests ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT '';"); } catch (e) {}
+  try { await exec('ALTER TABLE boxes ADD COLUMN expected_days INTEGER NULL;'); } catch (e) {}
 
   await exec(`
     CREATE TABLE IF NOT EXISTS otps (
@@ -707,10 +709,13 @@ class SQLiteAdapter {
         const del = await get('SELECT seller, received_date FROM deliveries WHERE id = ?', [crab.delivery_id]);
         const batchLabel = del ? `${del.seller} · ${del.received_date}` : 'Stocked';
 
+        const expDays = (a.expected_days !== undefined && a.expected_days !== null && a.expected_days !== '')
+          ? Math.max(1, parseInt(a.expected_days, 10) || 0) : null;
+
         await run(
-          `INSERT INTO boxes (box_no, status, size, species, sex, batch_no, cost, source, stock_date, initial_weight_g, notes)
-           VALUES (?, 'growing', NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [boxNo, crab.species, crab.sex, crab.batch_no, crab.price, batchLabel, stockDate, crab.weight_g, crab.notes]
+          `INSERT INTO boxes (box_no, status, size, species, sex, batch_no, cost, source, stock_date, initial_weight_g, expected_days, notes)
+           VALUES (?, 'growing', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [boxNo, crab.species, crab.sex, crab.batch_no, crab.price, batchLabel, stockDate, crab.weight_g, expDays, crab.notes]
         );
 
         await run(
@@ -779,14 +784,17 @@ class SQLiteAdapter {
     const sex = data.sex !== undefined ? data.sex : (existing ? existing.sex : null);
     const source = data.source !== undefined ? data.source : (existing ? existing.source : '');
     const stockDate = data.stock_date !== undefined ? data.stock_date : (existing ? existing.stock_date : new Date().toISOString().slice(0, 10));
+    const expDays = data.expected_days !== undefined
+      ? (data.expected_days !== null && data.expected_days !== '' ? Math.max(1, parseInt(data.expected_days, 10) || 0) : null)
+      : (existing && existing.expected_days !== undefined ? existing.expected_days : null);
     const notes = data.notes !== undefined ? data.notes : (existing ? existing.notes : '');
     const size = data.size !== undefined ? data.size : (existing ? existing.size : null);
 
     await exec('BEGIN TRANSACTION');
     try {
       await run(
-        `INSERT INTO boxes (box_no, status, size, species, sex, batch_no, cost, source, stock_date, initial_weight_g, end_date, notes)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO boxes (box_no, status, size, species, sex, batch_no, cost, source, stock_date, initial_weight_g, expected_days, end_date, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(box_no) DO UPDATE SET
            status = excluded.status,
            size = excluded.size,
@@ -797,10 +805,11 @@ class SQLiteAdapter {
            source = excluded.source,
            stock_date = excluded.stock_date,
            initial_weight_g = excluded.initial_weight_g,
+           expected_days = excluded.expected_days,
            end_date = excluded.end_date,
            notes = excluded.notes,
            updated_at = CURRENT_TIMESTAMP`,
-        [num, status, size, species, sex, bn, cost, source, stockDate, w0, endDate, notes]
+        [num, status, size, species, sex, bn, cost, source, stockDate, w0, expDays, endDate, notes]
       );
 
       if (bn) {

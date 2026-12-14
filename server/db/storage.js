@@ -575,6 +575,10 @@ class StorageEngine {
     const species = data.species !== undefined ? (data.species ? String(data.species).trim() : DEFAULT_SPECIES[0]) : (existing ? existing.species : DEFAULT_SPECIES[0]);
     const sex = data.sex !== undefined ? (data.sex === 'M' || data.sex === 'F' ? data.sex : null) : (existing ? existing.sex : null);
 
+    const expDays = data.expected_days !== undefined
+      ? (data.expected_days !== null && data.expected_days !== '' ? Math.max(1, parseInt(data.expected_days, 10) || 0) : null)
+      : (existing && existing.expected_days !== undefined ? existing.expected_days : null);
+
     const box = {
       box_no: num,
       status: status,
@@ -586,6 +590,7 @@ class StorageEngine {
       source: data.source !== undefined ? String(data.source).trim() : (existing ? existing.source : ''),
       stock_date: stockDate,
       initial_weight_g: w0,
+      expected_days: expDays,
       end_date: ended ? (data.end_date || (existing && existing.end_date ? existing.end_date : new Date().toISOString().slice(0, 10))) : null,
       notes: data.notes !== undefined ? String(data.notes).trim() : (existing ? existing.notes : ''),
       updated_at: new Date().toISOString()

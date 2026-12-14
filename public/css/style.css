@@ -180,6 +180,8 @@ body.theme-night .tile .feed-amt { color: #38bdf8; }
 .s-molting { background: var(--m-bg); color: var(--m-fg); border-color: var(--m-bd); }
 .s-harvest, .s-harvested { background: var(--h-bg); color: var(--h-fg); border-color: var(--h-bd); }
 .s-dead { background: var(--d-bg); color: var(--d-fg); border-color: var(--d-bd); }
+.tile.due { background: #fef9c3; color: #a16207; border-color: #eab308; border-width: 1.5px; }
+body.theme-night .tile.due { background: rgba(234, 179, 8, 0.18); color: #fde047; border-color: #ca8a04; }
 
 .seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .seg button {

@@ -362,7 +362,8 @@
       if (rec) {
         var d = deriveBox(rec);
         var info = STATUS[rec.status] || STATUS.growing;
-        tile.className = 'tile ' + info.cls;
+        var isDue = rec.expected_days > 0 && (rec.status === 'growing' || rec.status === 'molting') && d.age >= Number(rec.expected_days);
+        tile.className = 'tile ' + info.cls + (isDue ? ' due' : '');
         st.textContent = info.label;
 
         var bWeight = document.createElement('b');
@@ -465,6 +466,7 @@
         source: '',
         stock_date: today(),
         initial_weight_g: '',
+        expected_days: '',
         weights: [],
         moults: [],
         notes: '',
@@ -483,6 +485,7 @@
 
     $('#f-w0').value = d.initial_weight_g ? toKg(d.initial_weight_g) : '';
     $('#f-date').value = d.stock_date ? d.stock_date.slice(0, 10) : today();
+    $('#f-exp-days').value = d.expected_days ? d.expected_days : '';
     boxSexPicker.set(d.sex || '');
     populateSpeciesDropdown($('#f-species'), d.species);
     $('#f-bn').value = d.batch_no || '';
@@ -616,6 +619,8 @@
     var wG = kgToG($('#f-w0').value);
     d.initial_weight_g = wG || 0;
     d.stock_date = $('#f-date').value;
+    var expVal = parseInt($('#f-exp-days').value, 10);
+    d.expected_days = (isFinite(expVal) && expVal > 0) ? expVal : null;
     d.sex = boxSexPicker.get();
     d.batch_no = $('#f-bn').value.trim();
     d.cost = $('#f-cost').value !== '' ? parseFloat($('#f-cost').value) : null;
@@ -1426,6 +1431,8 @@
   async function saveMoveToBoxes() {
     var date = $('#mv-date').value;
     if (!date) { toast('Pick the stocking date.'); $('#mv-date').focus(); return; }
+    var expVal = parseInt($('#mv-exp-days') ? $('#mv-exp-days').value : '', 10);
+    var expDays = (isFinite(expVal) && expVal > 0) ? expVal : null;
 
     var assignments = [];
     var seenBoxes = {};
@@ -1447,7 +1454,7 @@
         inp.focus(); return;
       }
       seenBoxes[bNo] = 1;
-      assignments.push({ crab_id: c.id, box_no: bNo });
+      assignments.push({ crab_id: c.id, box_no: bNo, expected_days: expDays });
     }
 
     try {
