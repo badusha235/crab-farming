@@ -266,7 +266,26 @@
 
   /* ---------- Sync and Header ---------- */
   function renderHeader() {
-    $('#farm').textContent = S.settings.farm_name || 'Vertical crab farm';
+    var logoUrl = (S.settings && S.settings.logo_url) ? S.settings.logo_url : '';
+    document.title = 'Crab Box Register';
+
+    var hLogo = $('#header-logo');
+    if (hLogo) {
+      if (logoUrl) {
+        hLogo.src = logoUrl;
+        hLogo.hidden = false;
+      } else {
+        hLogo.removeAttribute('src');
+        hLogo.hidden = true;
+      }
+    }
+    var lLogo = $('#login-logo-img');
+    var lEmoji = $('#login-logo-emoji');
+    if (lLogo && lEmoji) {
+      if (logoUrl) { lLogo.src = logoUrl; lLogo.hidden = false; lEmoji.hidden = true; }
+      else { lLogo.removeAttribute('src'); lLogo.hidden = true; lEmoji.hidden = false; }
+    }
+
     var userDisplay = $('#user-display');
     if (userDisplay) {
       var user = window.CrabApi.getUser();
@@ -3153,9 +3172,26 @@
   }
 
   /* ---------- 5. SETTINGS & USER MODALS ---------- */
+  function syncSettingsLogoPreview(url) {
+    var prev = $('#s-logo-preview');
+    var clr = $('#s-logo-clear');
+    if (!prev || !clr) return;
+    if (url) {
+      prev.src = url;
+      prev.hidden = false;
+      clr.hidden = false;
+    } else {
+      prev.removeAttribute('src');
+      prev.hidden = true;
+      clr.hidden = true;
+    }
+  }
+
   function openSettingsModal() {
-    $('#s-farm').value = S.settings.farm_name || '';
     $('#s-count').value = S.settings.box_count || 40;
+    S.draftLogoUrl = S.settings.logo_url || '';
+    syncSettingsLogoPreview(S.draftLogoUrl);
+    if ($('#s-logo-file')) $('#s-logo-file').value = '';
     $('#settings').hidden = false;
     $('#s-count').focus();
   }
@@ -3169,7 +3205,9 @@
 
     try {
       var updated = await window.CrabApi.updateSettings({
-        farm_name: $('#s-farm').value.trim(),
+        app_title: 'Crab Box Register',
+        farm_name: '',
+        logo_url: S.draftLogoUrl || '',
         box_count: count,
         temp_min: S.settings.temp_min !== undefined ? S.settings.temp_min : 26,
         temp_max: S.settings.temp_max !== undefined ? S.settings.temp_max : 32,
@@ -3285,6 +3323,51 @@
     $('#btn-header-logout').addEventListener('click', handleLogout);
     $('#s-cancel').addEventListener('click', function () { $('#settings').hidden = true; });
     $('#s-save').addEventListener('click', saveSettings);
+    if ($('#s-logo-pick')) {
+      $('#s-logo-pick').addEventListener('click', function () { $('#s-logo-file').click(); });
+    }
+    if ($('#s-logo-clear')) {
+      $('#s-logo-clear').addEventListener('click', function () {
+        S.draftLogoUrl = '';
+        if ($('#s-logo-file')) $('#s-logo-file').value = '';
+        syncSettingsLogoPreview('');
+      });
+    }
+    if ($('#s-logo-file')) {
+      $('#s-logo-file').addEventListener('change', function (e) {
+        var file = e.target.files && e.target.files[0];
+        if (!file) return;
+        if (file.size > 2 * 1024 * 1024) {
+          toast('Logo image must be under 2 MB.');
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function (ev) {
+          var dataUrl = ev.target && ev.target.result ? String(ev.target.result) : '';
+          if (!dataUrl) return;
+          if (file.type === 'image/svg+xml' || dataUrl.length < 120000) {
+            S.draftLogoUrl = dataUrl;
+            syncSettingsLogoPreview(dataUrl);
+            return;
+          }
+          var img = new Image();
+          img.onload = function () {
+            var maxW = 800, maxH = 160;
+            var scale = Math.min(1, maxW / (img.width || 1), maxH / (img.height || 1));
+            var canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            var ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            var resized = canvas.toDataURL('image/png');
+            S.draftLogoUrl = resized;
+            syncSettingsLogoPreview(resized);
+          };
+          img.src = dataUrl;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
 
     // --- Login Page Events ---
     async function doEmailLogin() {

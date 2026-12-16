@@ -30,7 +30,7 @@
         </svg>
       </div>
       <div class="login-hero-top">
-        <h1>Crab Box Register</h1>
+        <h1 id="login-app-title">Crab Box Register</h1>
         <p class="login-hero-desc">Precision management for vertical crab farming, live water telemetry, and harvest operations.</p>
       </div>
       <ul class="login-features">
@@ -46,7 +46,8 @@
 
     <div class="login-card">
       <div class="login-brand">
-        <span class="login-logo">🦀</span>
+        <span class="login-logo" id="login-logo-emoji">🦀</span>
+        <img id="login-logo-img" class="login-logo-img" alt="Farm logo" hidden>
         <h2>Welcome back</h2>
         <p class="login-sub">Sign in to manage your vertical crab farm</p>
       </div>
@@ -71,9 +72,8 @@
 
 <div class="app" id="main-app">
   <header class="top">
-    <div>
-      <h1>Crab Box Register</h1>
-      <p class="sub" id="farm">Vertical crab farm</p>
+    <div class="brand-head">
+      <img id="header-logo" class="header-logo" alt="Farm logo" hidden>
     </div>
     <div class="top-actions">
       <span id="user-display" style="font-size:13px;color:var(--muted);font-weight:500;margin-right:2px"></span>
@@ -910,8 +910,13 @@
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="set-title">
     <h2 id="set-title">Farm setup</h2>
     <div class="field">
-      <label class="lbl" for="s-farm">Farm name</label>
-      <input id="s-farm" type="text" maxlength="60" placeholder="e.g. Vertical Crab Farm Kochi">
+      <span class="lbl">Logo</span>
+      <div class="logo-picker">
+        <img id="s-logo-preview" class="logo-preview" alt="Logo preview" hidden>
+        <button type="button" class="btn small" id="s-logo-pick">Upload logo</button>
+        <button type="button" class="btn small danger ghost" id="s-logo-clear" hidden>Remove</button>
+        <input id="s-logo-file" type="file" accept="image/*" hidden>
+      </div>
     </div>
     <div class="field">
       <label class="lbl" for="s-count">Number of boxes</label>

@@ -76,7 +76,9 @@ async function initSQLite() {
 
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY DEFAULT 1,
+      app_title TEXT NOT NULL DEFAULT 'Crab Box Register',
       farm_name TEXT NOT NULL DEFAULT '',
+      logo_url TEXT NOT NULL DEFAULT '',
       box_count INTEGER NOT NULL DEFAULT 40,
       temp_min REAL NULL,
       temp_max REAL NULL,
@@ -224,6 +226,8 @@ async function initSQLite() {
   try { await exec("ALTER TABLE harvests ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT '';"); } catch (e) {}
   try { await exec('ALTER TABLE boxes ADD COLUMN expected_days INTEGER NULL;'); } catch (e) {}
   try { await exec('ALTER TABLE inventory_crabs ADD COLUMN expected_days INTEGER NULL;'); } catch (e) {}
+  try { await exec("ALTER TABLE settings ADD COLUMN app_title TEXT NOT NULL DEFAULT 'Crab Box Register';"); } catch (e) {}
+  try { await exec("ALTER TABLE settings ADD COLUMN logo_url TEXT NOT NULL DEFAULT '';"); } catch (e) {}
 
   await exec(`
     CREATE TABLE IF NOT EXISTS otps (
@@ -454,12 +458,14 @@ class SQLiteAdapter {
 
   async getSettings() {
     const s = await get('SELECT * FROM settings WHERE id = 1');
-    return s || { farm_name: '', box_count: 40, temp_min: 26, temp_max: 32, ph_min: 7.5, ph_max: 8.5 };
+    return s || { app_title: 'Crab Box Register', farm_name: '', logo_url: '', box_count: 40, temp_min: 26, temp_max: 32, ph_min: 7.5, ph_max: 8.5 };
   }
 
   async updateSettings(patch) {
     const cur = await this.getSettings();
+    const appTitle = patch.app_title !== undefined ? (String(patch.app_title).trim() || 'Crab Box Register') : (cur.app_title || 'Crab Box Register');
     const farmName = patch.farm_name !== undefined ? String(patch.farm_name).trim() : cur.farm_name;
+    const logoUrl = patch.logo_url !== undefined ? String(patch.logo_url || '') : (cur.logo_url || '');
     const boxCount = patch.box_count !== undefined ? parseInt(patch.box_count, 10) : cur.box_count;
     const tMin = patch.temp_min !== undefined ? (patch.temp_min !== null ? Number(patch.temp_min) : null) : cur.temp_min;
     const tMax = patch.temp_max !== undefined ? (patch.temp_max !== null ? Number(patch.temp_max) : null) : cur.temp_max;
@@ -467,10 +473,10 @@ class SQLiteAdapter {
     const pMax = patch.ph_max !== undefined ? (patch.ph_max !== null ? Number(patch.ph_max) : null) : cur.ph_max;
 
     await run(
-      `INSERT INTO settings (id, farm_name, box_count, temp_min, temp_max, ph_min, ph_max)
-       VALUES (1, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET farm_name = excluded.farm_name, box_count = excluded.box_count, temp_min = excluded.temp_min, temp_max = excluded.temp_max, ph_min = excluded.ph_min, ph_max = excluded.ph_max`,
-      [farmName, boxCount, tMin, tMax, pMin, pMax]
+      `INSERT INTO settings (id, app_title, farm_name, logo_url, box_count, temp_min, temp_max, ph_min, ph_max)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET app_title = excluded.app_title, farm_name = excluded.farm_name, logo_url = excluded.logo_url, box_count = excluded.box_count, temp_min = excluded.temp_min, temp_max = excluded.temp_max, ph_min = excluded.ph_min, ph_max = excluded.ph_max`,
+      [appTitle, farmName, logoUrl, boxCount, tMin, tMax, pMin, pMax]
     );
     return this.getSettings();
   }
