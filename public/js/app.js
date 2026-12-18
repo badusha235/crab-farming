@@ -1459,8 +1459,6 @@
   async function saveMoveToBoxes() {
     var date = $('#mv-date').value;
     if (!date) { toast('Pick the stocking date.'); $('#mv-date').focus(); return; }
-    var expVal = parseInt($('#mv-exp-days') ? $('#mv-exp-days').value : '', 10);
-    var expDays = (isFinite(expVal) && expVal > 0) ? expVal : null;
 
     var assignments = [];
     var seenBoxes = {};
@@ -1482,7 +1480,7 @@
         inp.focus(); return;
       }
       seenBoxes[bNo] = 1;
-      assignments.push({ crab_id: c.id, box_no: bNo, expected_days: expDays || c.expected_days || null });
+      assignments.push({ crab_id: c.id, box_no: bNo, expected_days: c.expected_days || null });
     }
 
     try {
