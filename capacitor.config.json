@@ -1,0 +1,12 @@
+{
+  "appId": "com.crabfarm.register",
+  "appName": "Crab Box Register",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}
