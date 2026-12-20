@@ -2,13 +2,38 @@
 (function (window) {
   'use strict';
 
-  var API_BASE = '/api';
+  var SERVER_URL_KEY = 'crabreg_server_url';
   var TOKEN_KEY = 'crabreg_jwt_token';
   var USER_KEY = 'crabreg_user_profile';
+
+  function normalizeOrigin(url) {
+    return String(url || '').trim().replace(/\/+$/, '');
+  }
+
+  function getApiBase() {
+    var origin = normalizeOrigin(localStorage.getItem(SERVER_URL_KEY) || window.CRAB_API_ORIGIN || '');
+    return (origin ? origin : '') + '/api';
+  }
 
   var Api = {
     mode: 'connecting', // 'synced', 'offline', 'connecting'
     listeners: [],
+
+    getServerUrl: function () {
+      return normalizeOrigin(localStorage.getItem(SERVER_URL_KEY) || window.CRAB_API_ORIGIN || '');
+    },
+
+    setServerUrl: function (url) {
+      var clean = normalizeOrigin(url);
+      if (clean) localStorage.setItem(SERVER_URL_KEY, clean);
+      else localStorage.removeItem(SERVER_URL_KEY);
+    },
+
+    resolveUrl: function (relPath) {
+      if (!relPath || /^https?:\/\//i.test(relPath)) return relPath;
+      var origin = this.getServerUrl();
+      return origin ? (origin + relPath) : relPath;
+    },
 
     onStatusChange: function (fn) {
       this.listeners.push(fn);
@@ -52,7 +77,7 @@
       }
 
       try {
-        var resp = await fetch(API_BASE + path, options);
+        var resp = await fetch(getApiBase() + path, options);
         if (!resp.ok) {
           var errJson;
           try { errJson = await resp.json(); } catch (e) { errJson = { error: resp.statusText }; }
@@ -72,7 +97,7 @@
 
     checkConnection: async function () {
       try {
-        var resp = await fetch(API_BASE + '/sync/status', { method: 'GET' });
+        var resp = await fetch(getApiBase() + '/sync/status', { method: 'GET' });
         if (resp.ok) {
           var data = await resp.json();
           this.notifyStatus('synced', data.engine);

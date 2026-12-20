@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server/app.js",
     "dev": "node server/app.js",
-    "test": "node tests/test.js"
+    "test": "node tests/test.js",
+    "cap:sync": "npx cap sync",
+    "cap:android": "npx cap open android"
   },
   "keywords": [
     "crab-farm",
@@ -18,6 +20,9 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",

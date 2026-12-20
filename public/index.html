@@ -62,6 +62,12 @@
           <label class="lbl" for="em-login-pass">Password</label>
           <input id="em-login-pass" type="password" placeholder="Enter your password" autocomplete="current-password">
         </div>
+        <details style="margin-bottom:10px;font-size:12px">
+          <summary style="cursor:pointer;color:var(--muted)">Server URL (for Mobile App)</summary>
+          <div class="field" style="margin-top:6px">
+            <input id="login-server-url" type="url" placeholder="e.g. https://your-domain.com or http://192.168.1.10:3000">
+          </div>
+        </details>
         <button type="button" class="btn primary full-w login-submit" id="btn-email-signin">Sign In</button>
       </div>
 
@@ -922,6 +928,11 @@
     <div class="control-chips" id="settings-theme-chips" role="group" aria-label="Theme mode">
       <button type="button" class="chip" id="s-theme-light" data-theme="day" aria-pressed="true">☀️ Light</button>
       <button type="button" class="chip" id="s-theme-dark" data-theme="night" aria-pressed="false">🌙 Dark</button>
+    </div>
+
+    <div class="field" style="margin-top:12px">
+      <label class="lbl" for="s-server-url">Server URL <small>(for Mobile App, leave blank on web)</small></label>
+      <input id="s-server-url" type="url" placeholder="e.g. https://your-domain.com">
     </div>
     
     <div class="actions">

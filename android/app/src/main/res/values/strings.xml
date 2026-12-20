@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Crab Box Register</string>
+    <string name="title_activity_main">Crab Box Register</string>
+    <string name="package_name">com.crabfarm.register</string>
+    <string name="custom_url_scheme">com.crabfarm.register</string>
+</resources>

@@ -3190,6 +3190,7 @@
     S.draftLogoUrl = S.settings.logo_url || '';
     syncSettingsLogoPreview(S.draftLogoUrl);
     if ($('#s-logo-file')) $('#s-logo-file').value = '';
+    if ($('#s-server-url')) $('#s-server-url').value = window.CrabApi.getServerUrl();
     $('#settings').hidden = false;
     $('#s-count').focus();
   }
@@ -3199,6 +3200,10 @@
     if (isNaN(count) || count < 1 || count > 500) {
       toast('Enter box count from 1 to 500.');
       $('#s-count').focus(); return;
+    }
+
+    if ($('#s-server-url')) {
+      window.CrabApi.setServerUrl($('#s-server-url').value);
     }
 
     try {
@@ -3230,6 +3235,7 @@
   function showLoginView() {
     $('#view-login').hidden = false;
     $('#main-app').hidden = true;
+    if ($('#login-server-url')) $('#login-server-url').value = window.CrabApi.getServerUrl();
     if ($('#em-login-pass')) $('#em-login-pass').value = '';
     if ($('#em-login-email')) $('#em-login-email').focus();
   }
@@ -3369,6 +3375,8 @@
 
     // --- Login Page Events ---
     async function doEmailLogin() {
+      var srvEl = $('#login-server-url');
+      if (srvEl) window.CrabApi.setServerUrl(srvEl.value);
       var emailEl = $('#em-login-email');
       var passEl = $('#em-login-pass');
       var email = emailEl ? emailEl.value.trim() : '';
