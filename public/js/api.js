@@ -3,15 +3,20 @@
   'use strict';
 
   var SERVER_URL_KEY = 'crabreg_server_url';
+  var DEFAULT_MOBILE_ORIGIN = 'http://bmaker.in';
   var TOKEN_KEY = 'crabreg_jwt_token';
   var USER_KEY = 'crabreg_user_profile';
 
   function normalizeOrigin(url) {
-    return String(url || '').trim().replace(/\/+$/, '');
+    return String(url || '').trim().replace(/\/+$/, '').replace('up.rallway.app', 'up.railway.app');
+  }
+
+  function isNativeApp() {
+    return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
   }
 
   function getApiBase() {
-    var origin = normalizeOrigin(localStorage.getItem(SERVER_URL_KEY) || window.CRAB_API_ORIGIN || '');
+    var origin = normalizeOrigin(localStorage.getItem(SERVER_URL_KEY) || window.CRAB_API_ORIGIN || (isNativeApp() ? DEFAULT_MOBILE_ORIGIN : ''));
     return (origin ? origin : '') + '/api';
   }
 
@@ -20,7 +25,7 @@
     listeners: [],
 
     getServerUrl: function () {
-      return normalizeOrigin(localStorage.getItem(SERVER_URL_KEY) || window.CRAB_API_ORIGIN || '');
+      return normalizeOrigin(localStorage.getItem(SERVER_URL_KEY) || window.CRAB_API_ORIGIN || (isNativeApp() ? DEFAULT_MOBILE_ORIGIN : ''));
     },
 
     setServerUrl: function (url) {
