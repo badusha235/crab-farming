@@ -3323,6 +3323,16 @@
   /* ---------- Event Wiring ---------- */
   function initEvents() {
     // Header actions
+    if ($('#btn-download-apk')) {
+      $('#btn-download-apk').addEventListener('click', function () {
+        if ($('#app-download-modal')) $('#app-download-modal').hidden = false;
+      });
+    }
+    if ($('#app-dl-close')) {
+      $('#app-dl-close').addEventListener('click', function () {
+        if ($('#app-download-modal')) $('#app-download-modal').hidden = true;
+      });
+    }
     $('#btn-settings').addEventListener('click', openSettingsModal);
     $('#btn-header-logout').addEventListener('click', handleLogout);
     $('#s-cancel').addEventListener('click', function () { $('#settings').hidden = true; });

@@ -32,6 +32,9 @@ app.use(express.static(path.resolve(__dirname, '../public')));
 // Uploaded harvest files
 app.use('/uploads', express.static(config.uploadDir));
 
+// Mobile APK downloads
+app.use('/apk', express.static(path.resolve(__dirname, '../apk')));
+
 // Sync & Healthcheck
 app.get('/api/sync/status', (req, res) => {
   res.json({

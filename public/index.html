@@ -83,6 +83,7 @@
     </div>
     <div class="top-actions">
       <span id="user-display" style="font-size:13px;color:var(--muted);font-weight:500;margin-right:2px"></span>
+      <button type="button" class="btn ghost web-only-apk" id="btn-download-apk" title="Download Mobile App">📱 APK</button>
       <button class="btn info-clr ghost" id="btn-settings">Settings</button>
       <button class="btn danger ghost" id="btn-header-logout">Log Out</button>
     </div>
@@ -95,7 +96,7 @@
     <a href="#boxes" data-tab="boxes" aria-current="page"><span class="tab-ico" aria-hidden="true">🦀</span><span class="tab-lbl">Boxes</span></a>
     <a href="#harvest" data-tab="harvest"><span class="tab-ico" aria-hidden="true">⚖️</span><span class="tab-lbl">Harvest</span></a>
     <a href="#info" data-tab="info"><span class="tab-ico" aria-hidden="true">💬</span><span class="tab-lbl">Chat</span></a>
-    <a href="#parameters" data-tab="parameters"><span class="tab-ico" aria-hidden="true">⚙️</span><span class="tab-lbl">Params</span></a>
+    <a href="#parameters" data-tab="parameters"><span class="tab-ico" aria-hidden="true">🎛️</span><span class="tab-lbl">Params</span></a>
   </nav>
 
   <!-- 1. INVENTORY VIEW -->
@@ -938,6 +939,21 @@
     <div class="actions">
       <button class="btn" id="s-cancel">Cancel</button>
       <button class="btn primary" id="s-save">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- APP DOWNLOAD MODAL (Android & iOS) -->
+<div class="modal" id="app-download-modal" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="app-dl-title">
+    <h2 id="app-dl-title">Download Mobile App</h2>
+    <p class="muted" style="margin:0;font-size:13.5px">Choose your platform to download Crab Box Register.</p>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:4px">
+      <a class="btn primary full-w" id="btn-dl-android" href="/apk/android_app/crab_farming.apk" download="crab_farming.apk" style="text-decoration:none;justify-content:center">🤖 Download for Android (.apk)</a>
+      <button type="button" class="btn full-w" id="btn-dl-ios" disabled title="iOS app coming soon" style="opacity:0.55;cursor:not-allowed">🍎 iOS App (Coming Soon)</button>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn" id="app-dl-close">Close</button>
     </div>
   </div>
 </div>
