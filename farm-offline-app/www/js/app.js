@@ -1404,14 +1404,6 @@
   }
 
   function openReceiveModal() {
-    // populate seller suggestions
-    var dl = $('#rc-sellers'); dl.textContent = '';
-    var sellers = {};
-    (S.deliveries || []).forEach(function (d) { if (d.seller) sellers[d.seller] = 1; });
-    Object.keys(sellers).forEach(function (s) {
-      var opt = document.createElement('option'); opt.value = s; dl.appendChild(opt);
-    });
-
     $('#rc-seller').value = '';
     $('#rc-date').value = today();
     $('#rc-count').value = 10;

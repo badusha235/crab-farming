@@ -14,13 +14,10 @@
   var LICENSE_CODE_KEY = 'crab_offline_license_code_v1';
   var LAST_SEEN_KEY = 'crab_offline_last_seen_ms_v1';
   var REVOKED_AT_KEY = 'crab_offline_revoked_at_ms_v1';
-  var APP_VERSION_CODE = 1;
-  var APP_VERSION_NAME = '1.1';
-  // Local testing: points directly to farm-license-tool (port 4545).
-  // Before production release, set this to your hosted farm-license-tool URL (e.g. https://license.yourdomain.com).
-  var LICENSE_SERVER_BASE = (window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform())
-    ? 'http://10.0.2.2:4545'
-    : 'http://127.0.0.1:4545';
+  var APP_VERSION_CODE = 2;
+  var APP_VERSION_NAME = '1.2';
+  // Production license & update server URL
+  var LICENSE_SERVER_BASE = 'https://license.bmaker.in';
 
   function b64UrlToBytes(b64u) {
     var b64 = String(b64u || '').replace(/-/g, '+').replace(/_/g, '/');

@@ -15,7 +15,27 @@ const CLIENTS_FILE = path.join(__dirname, 'clients.json');
 const VERSION_FILE = path.join(__dirname, 'app-version.json');
 const VERSION_HISTORY_FILE = path.join(__dirname, 'app-version-history.json');
 const DOWNLOADS_DIR = path.join(__dirname, 'downloads');
+const ARCHIVE_DIR = path.join(DOWNLOADS_DIR, 'app-versions');
+const DEFAULT_APK_FILENAME = 'app.apk';
+const DEFAULT_APK_URL = 'https://license.bmaker.in/downloads/' + DEFAULT_APK_FILENAME;
+const MAX_APK_BYTES = 100 * 1024 * 1024; // 100 MB
 if (!fs.existsSync(DOWNLOADS_DIR)) fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
+if (!fs.existsSync(ARCHIVE_DIR)) fs.mkdirSync(ARCHIVE_DIR, { recursive: true });
+
+function getApkInfo() {
+  const filePath = path.join(DOWNLOADS_DIR, DEFAULT_APK_FILENAME);
+  if (!fs.existsSync(filePath)) {
+    return { exists: false, filename: DEFAULT_APK_FILENAME, size: 0, updatedAt: null, url: DEFAULT_APK_URL };
+  }
+  const stat = fs.statSync(filePath);
+  return {
+    exists: true,
+    filename: DEFAULT_APK_FILENAME,
+    size: stat.size,
+    updatedAt: stat.mtime.toISOString(),
+    url: DEFAULT_APK_URL
+  };
+}
 
 function loadVersionHistory() {
   try {
@@ -30,17 +50,25 @@ function loadVersionHistory() {
 function loadAppVersion() {
   try {
     if (fs.existsSync(VERSION_FILE)) {
-      return JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8'));
+      return {
+        versionCode: parsed.versionCode || 1,
+        versionName: parsed.versionName || '1.0',
+        apkUrl: parsed.apkUrl || DEFAULT_APK_URL,
+        notes: parsed.notes || '',
+        forceUpdate: !!parsed.forceUpdate,
+        updatedAt: parsed.updatedAt || null
+      };
     }
   } catch (e) {}
-  return { versionCode: 1, versionName: '1.0', apkUrl: '', notes: '', forceUpdate: false };
+  return { versionCode: 1, versionName: '1.0', apkUrl: DEFAULT_APK_URL, notes: '', forceUpdate: false };
 }
 
 function saveAppVersion(v) {
   const rec = {
     versionCode: Math.max(1, parseInt(v.versionCode, 10) || 1),
     versionName: String(v.versionName || '1.0').trim(),
-    apkUrl: String(v.apkUrl || '').trim(),
+    apkUrl: String(v.apkUrl || DEFAULT_APK_URL).trim() || DEFAULT_APK_URL,
     notes: String(v.notes || '').trim(),
     forceUpdate: !!v.forceUpdate,
     updatedAt: new Date().toISOString()
@@ -504,6 +532,15 @@ const HTML = `<!doctype html>
     }
     .pager-info { font-size: 12.5px; color: var(--muted); font-weight: 600; }
     .pager-btns { display: flex; align-items: center; gap: 8px; }
+    .apk-upload-box {
+      background: var(--surface-alt); border: 1px dashed #94a3b8; border-radius: 12px;
+      padding: 14px; margin-bottom: 14px;
+    }
+    .apk-upload-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+    .apk-upload-row input[type=file] { flex: 1; min-width: 180px; font-size: 12.5px; }
+    .apk-meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
+    .apk-prog-wrap { height: 7px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-top: 10px; }
+    .apk-prog-bar { height: 100%; width: 0%; background: var(--primary); transition: width .12s linear; }
     button.btn:disabled { opacity: .45; cursor: not-allowed; }
 
     /* Toast */
@@ -718,9 +755,20 @@ const HTML = `<!doctype html>
                 </div>
               </div>
               <div class="field">
+                <label>Upload APK File (saved as <code>app.apk</code>)</label>
+                <div class="apk-upload-box">
+                  <div class="apk-upload-row">
+                    <input id="uv-apk-file" type="file" accept=".apk">
+                    <button type="button" class="btn sm" id="uv-upload-btn" onclick="uploadApk()">↑ Upload APK</button>
+                  </div>
+                  <div class="apk-prog-wrap" id="uv-prog-wrap" hidden><div class="apk-prog-bar" id="uv-prog-bar"></div></div>
+                  <div class="apk-meta" id="uv-apk-info">Checking uploaded APK...</div>
+                </div>
+              </div>
+              <div class="field">
                 <label for="uv-url">APK Download URL</label>
-                <input id="uv-url" type="text" placeholder="e.g. http://10.0.2.2:4545/downloads/crab_farming.apk">
-                <div class="hint">Place APK files in <code>farm-license-tool/downloads/</code> for direct in-app updates.</div>
+                <input id="uv-url" type="text" value="https://license.bmaker.in/downloads/app.apk" placeholder="https://license.bmaker.in/downloads/app.apk">
+                <div class="hint">Defaults to <code>https://license.bmaker.in/downloads/app.apk</code>.</div>
               </div>
               <div class="field">
                 <label for="uv-notes">Release Notes</label>
@@ -1353,6 +1401,93 @@ const HTML = `<!doctype html>
       }
     }
 
+    var DEFAULT_APK_URL = 'https://license.bmaker.in/downloads/app.apk';
+
+    function formatBytes(b) {
+      if (!b || b <= 0) return '0 B';
+      var mb = b / (1024 * 1024);
+      return mb >= 1 ? mb.toFixed(2) + ' MB' : Math.round(b / 1024) + ' KB';
+    }
+
+    async function loadApkInfo() {
+      var el = document.getElementById('uv-apk-info');
+      if (!el) return;
+      try {
+        var res = await fetch('/api/apk-info');
+        var info = await res.json();
+        if (info && info.exists) {
+          el.innerHTML = 'Uploaded: <strong>' + esc(info.filename) + '</strong> · ' + formatBytes(info.size) + ' · ' + esc((info.updatedAt || '').slice(0, 10));
+        } else {
+          el.textContent = 'No APK uploaded yet. Choose an .apk file above and click Upload APK.';
+        }
+      } catch (e) {
+        el.textContent = 'Could not check uploaded APK.';
+      }
+    }
+
+    function uploadApk() {
+      var input = document.getElementById('uv-apk-file');
+      var file = input && input.files ? input.files[0] : null;
+      if (!file) {
+        toast('Choose an .apk file first', 'err');
+        return;
+      }
+      if (!/\.apk$/i.test(file.name)) {
+        toast('Please select a valid .apk file', 'err');
+        return;
+      }
+      var btn = document.getElementById('uv-upload-btn');
+      var wrap = document.getElementById('uv-prog-wrap');
+      var bar = document.getElementById('uv-prog-bar');
+      var infoEl = document.getElementById('uv-apk-info');
+
+      btn.disabled = true;
+      btn.textContent = 'Uploading...';
+      wrap.hidden = false;
+      bar.style.width = '0%';
+      infoEl.textContent = 'Uploading ' + file.name + ' (' + formatBytes(file.size) + ')...';
+
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/upload-apk', true);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.upload.onprogress = function(ev) {
+        if (ev.lengthComputable) {
+          var pct = Math.round((ev.loaded / ev.total) * 100);
+          bar.style.width = pct + '%';
+          infoEl.textContent = 'Uploading... ' + pct + '%';
+        }
+      };
+      xhr.onload = function() {
+        btn.disabled = false;
+        btn.textContent = '↑ Upload APK';
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            var data = JSON.parse(xhr.responseText);
+            document.getElementById('uv-url').value = data.url || DEFAULT_APK_URL;
+            input.value = '';
+            bar.style.width = '100%';
+            toast(data.archivedAs ? ('APK uploaded! Previous archived as ' + data.archivedAs) : 'APK uploaded as app.apk!', 'ok');
+            loadApkInfo();
+          } catch (e) {
+            toast('Upload succeeded', 'ok');
+            loadApkInfo();
+          }
+        } else {
+          var errMsg = 'Upload failed (' + xhr.status + ')';
+          try { errMsg = JSON.parse(xhr.responseText).error || errMsg; } catch (e) {}
+          infoEl.textContent = errMsg;
+          toast(errMsg, 'err');
+        }
+      };
+      xhr.onerror = function() {
+        btn.disabled = false;
+        btn.textContent = '↑ Upload APK';
+        infoEl.textContent = 'Network error during upload.';
+        toast('Network error during upload', 'err');
+      };
+      xhr.send(file);
+    }
+
     async function loadVersion() {
       try {
         var res = await fetch('/api/app-version');
@@ -1360,10 +1495,11 @@ const HTML = `<!doctype html>
         currentVersion = v;
         document.getElementById('uv-code').value = v.versionCode || 1;
         document.getElementById('uv-name').value = v.versionName || '1.0';
-        document.getElementById('uv-url').value = v.apkUrl || '';
+        document.getElementById('uv-url').value = v.apkUrl || DEFAULT_APK_URL;
         document.getElementById('uv-notes').value = v.notes || '';
         document.getElementById('uv-force').checked = !!v.forceUpdate;
         renderVersionPreview(v);
+        loadApkInfo();
       } catch (e) {
         toast('Failed to load version info', 'err');
       }
@@ -1585,6 +1721,75 @@ const server = http.createServer((req, res) => {
 
   // Protected admin routes
   if (!requireAdminAuth(req, res, urlPath)) return;
+
+  if (req.method === 'GET' && urlPath === '/api/apk-info') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(getApkInfo()));
+  }
+  if (req.method === 'POST' && urlPath === '/api/upload-apk') {
+    const tmpPath = path.join(DOWNLOADS_DIR, DEFAULT_APK_FILENAME + '.tmp');
+    const finalPath = path.join(DOWNLOADS_DIR, DEFAULT_APK_FILENAME);
+    let total = 0;
+    let aborted = false;
+    const out = fs.createWriteStream(tmpPath);
+
+    req.on('data', chunk => {
+      if (aborted) return;
+      total += chunk.length;
+      if (total > MAX_APK_BYTES) {
+        aborted = true;
+        out.destroy();
+        try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (e) {}
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'APK exceeds 100 MB limit' }));
+        return;
+      }
+      out.write(chunk);
+    });
+    req.on('error', () => {
+      if (aborted) return;
+      aborted = true;
+      out.destroy();
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (e) {}
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Upload stream error' }));
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      out.end(() => {
+        if (total === 0) {
+          try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (e) {}
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Empty APK file' }));
+        }
+        try {
+          let archivedAs = null;
+          if (fs.existsSync(finalPath)) {
+            if (!fs.existsSync(ARCHIVE_DIR)) fs.mkdirSync(ARCHIVE_DIR, { recursive: true });
+            const prevVerRaw = String(loadAppVersion().versionName || 'prev').trim();
+            const safeVer = prevVerRaw.replace(/[^A-Za-z0-9._-]+/g, '_') || 'prev';
+            let archiveName = 'apk_' + safeVer + '.apk';
+            let archivePath = path.join(ARCHIVE_DIR, archiveName);
+            if (fs.existsSync(archivePath)) {
+              archiveName = 'apk_' + safeVer + '_' + Date.now() + '.apk';
+              archivePath = path.join(ARCHIVE_DIR, archiveName);
+            }
+            fs.renameSync(finalPath, archivePath);
+            archivedAs = archiveName;
+          }
+          fs.renameSync(tmpPath, finalPath);
+          const info = getApkInfo();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(Object.assign({ ok: true, archivedAs }, info)));
+        } catch (e) {
+          try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (e2) {}
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Failed to save APK: ' + e.message }));
+        }
+      });
+    });
+    return;
+  }
 
   if (req.method === 'GET' && urlPath === '/api/app-version') {
     res.writeHead(200, { 'Content-Type': 'application/json' });

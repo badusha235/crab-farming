@@ -244,7 +244,7 @@ Tables:
 - **No CSV Export in Offline App**: All **Export CSV** buttons (`Inventory`, `Boxes`, `Harvest`) were removed from `farm-offline-app`; backups use JSON export/restore instead.
 - **No User Login in Offline App**: `farm-offline-app` has no login screen, logout button, or user accounts dependency—once the license is valid, it opens directly into the dashboard with the **Settings** button aligned to the top-right (online web app & original `android/` app still keep login/JWT auth untouched).
 - **Important Pre-Release Checklist**:
-  - `LICENSE_SERVER_BASE` in `farm-offline-app/www/js/license.js` is currently set to local testing (`http://10.0.2.2:4545` / `http://127.0.0.1:4545`). **Before building the production client APK**, update it to your hosted `farm-license-tool` HTTPS URL and change `ADMIN_PASS`.
+  - `LICENSE_SERVER_BASE` in `farm-offline-app/www/js/license.js` is set to **`https://license.bmaker.in`** (live AWS EC2 license portal with Let's Encrypt HTTPS). Remember to set strong `ADMIN_USER` / `ADMIN_PASS` env vars on EC2.
 
 ---
 
@@ -281,6 +281,12 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-24**: Updated archive folder in `farm-license-tool/server.js` to `downloads/app-versions/` (plural) to match the existing folder name.
+- **2026-12-24**: Auto-archived previous `downloads/app.apk` on new upload in `farm-license-tool/server.js` → moved to `downloads/app-version/apk_<prev_version_name>.apk` (adds timestamp suffix if that filename already exists).
+- **2026-12-24**: Added direct **browser APK upload** (`POST /api/upload-apk`, `GET /api/apk-info`, progress bar UI) inside `farm-license-tool/server.js` → **App Updates** saving to `downloads/app.apk` (max 100 MB), and set default APK URL to **`https://license.bmaker.in/downloads/app.apk`**.
+- **2026-12-23**: Bumped `farm-offline-app` to `versionCode: 2` (`versionName: "1.2"`) in `www/js/license.js` and `android/app/build.gradle` (ready for production APK release on `https://license.bmaker.in`).
+- **2026-12-23**: Removed the seller suggestion `<datalist id="rc-sellers">` dropdown and disabled browser autocomplete on `#rc-seller` in `farm-offline-app` (`www/index.html` & `www/js/app.js`).
+- **2026-12-23**: Updated `LICENSE_SERVER_BASE` in `farm-offline-app/www/js/license.js` and `apkUrl` in `farm-license-tool/app-version.json` from local test URLs (`10.0.2.2:4545` / `127.0.0.1:4545`) to production **`https://license.bmaker.in`** (hosted on AWS EC2 with Nginx + Certbot HTTPS).
 - **2026-12-23**: Applied the same clean horizontal-scroll table styling to **Harvest** (`#h-wrap`, hiding `#h-cards-mob`) on mobile inside `farm-offline-app/www/css/style.css`.
 - **2026-12-23**: Restored the clean horizontal-scroll **Inventory** table on mobile inside `farm-offline-app/www/css/style.css` (bordered rounded white table, underlined blue `BATCH NO.`, `Swipe table for more →` hint, `20px` checkboxes) while hiding `#i-cards-mob`. All other UI elements untouched.
 - **2026-12-23**: Added **`Move to boxes (N) →`** right inside the mobile Inventory selection bar (`#i-sel-bar-mob`) when `In stock` crabs are selected (alongside `Cancel` and `Delete`), and hid the duplicate `#i-crabs-info` text above the card on mobile (`farm-offline-app/`).
