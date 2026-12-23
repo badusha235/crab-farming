@@ -1,0 +1,1668 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { createLicense } = require('./signer');
+
+const PORT = parseInt(process.env.PORT, 10) || 4545;
+const HOST = process.env.HOST || '0.0.0.0';
+const ADMIN_USER = process.env.ADMIN_USER || 'admin';
+const ADMIN_PASS = process.env.ADMIN_PASS || 'admin123';
+const SESSION_COOKIE = 'farm_lic_session';
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const sessions = new Map();
+const CLIENTS_FILE = path.join(__dirname, 'clients.json');
+const VERSION_FILE = path.join(__dirname, 'app-version.json');
+const VERSION_HISTORY_FILE = path.join(__dirname, 'app-version-history.json');
+const DOWNLOADS_DIR = path.join(__dirname, 'downloads');
+if (!fs.existsSync(DOWNLOADS_DIR)) fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
+
+function loadVersionHistory() {
+  try {
+    if (fs.existsSync(VERSION_HISTORY_FILE)) {
+      return JSON.parse(fs.readFileSync(VERSION_HISTORY_FILE, 'utf8'));
+    }
+  } catch (e) {}
+  const cur = loadAppVersion();
+  return cur && cur.updatedAt ? [cur] : [];
+}
+
+function loadAppVersion() {
+  try {
+    if (fs.existsSync(VERSION_FILE)) {
+      return JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8'));
+    }
+  } catch (e) {}
+  return { versionCode: 1, versionName: '1.0', apkUrl: '', notes: '', forceUpdate: false };
+}
+
+function saveAppVersion(v) {
+  const rec = {
+    versionCode: Math.max(1, parseInt(v.versionCode, 10) || 1),
+    versionName: String(v.versionName || '1.0').trim(),
+    apkUrl: String(v.apkUrl || '').trim(),
+    notes: String(v.notes || '').trim(),
+    forceUpdate: !!v.forceUpdate,
+    updatedAt: new Date().toISOString()
+  };
+  const hist = loadVersionHistory();
+  fs.writeFileSync(VERSION_FILE, JSON.stringify(rec, null, 2), 'utf8');
+  hist.unshift(rec);
+  fs.writeFileSync(VERSION_HISTORY_FILE, JSON.stringify(hist, null, 2), 'utf8');
+  return rec;
+}
+
+function deleteVersionHistoryEntry(idx) {
+  const hist = loadVersionHistory();
+  if (!Number.isInteger(idx) || idx < 0 || idx >= hist.length) {
+    return null;
+  }
+  hist.splice(idx, 1);
+  fs.writeFileSync(VERSION_HISTORY_FILE, JSON.stringify(hist, null, 2), 'utf8');
+  return hist;
+}
+
+function safeEq(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers.cookie || '';
+  raw.split(';').forEach(part => {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      const v = decodeURIComponent(part.slice(idx + 1).trim());
+      out[k] = v;
+    }
+  });
+  return out;
+}
+
+function getValidSessionToken(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return null;
+  const exp = sessions.get(token);
+  if (!exp || Date.now() > exp) {
+    sessions.delete(token);
+    return null;
+  }
+  return token;
+}
+
+function createSession() {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, Date.now() + SESSION_TTL_MS);
+  return token;
+}
+
+function isAuthenticated(req) {
+  if (getValidSessionToken(req)) return true;
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Basic ')) {
+    const decoded = Buffer.from(auth.slice(6), 'base64').toString('utf8');
+    const sep = decoded.indexOf(':');
+    const user = sep >= 0 ? decoded.slice(0, sep) : '';
+    const pass = sep >= 0 ? decoded.slice(sep + 1) : '';
+    if (safeEq(user, ADMIN_USER) && safeEq(pass, ADMIN_PASS)) return true;
+  }
+  return false;
+}
+
+function requireAdminAuth(req, res, urlPath) {
+  if (isAuthenticated(req)) return true;
+  if (urlPath === '/' || urlPath === '/index.html') {
+    res.writeHead(302, { Location: '/login' });
+    res.end();
+    return false;
+  }
+  res.writeHead(401, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'Authentication required' }));
+  return false;
+}
+
+const LOGIN_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign In · Farm License Admin</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      padding: 20px; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: linear-gradient(135deg, #0f172a 0%, #0b3a75 55%, #0284c7 100%);
+      color: #0f172a;
+    }
+    .card {
+      width: 100%; max-width: 390px; background: #fff; border-radius: 18px; padding: 32px 28px;
+      box-shadow: 0 24px 64px rgba(2,6,23,.4);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+    .brand-icon {
+      width: 44px; height: 44px; border-radius: 12px;
+      background: linear-gradient(135deg, #0284c7, #0b3a75);
+      display: flex; align-items: center; justify-content: center; font-size: 22px;
+    }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
+    .brand p { margin: 2px 0 0; font-size: 12.5px; color: #64748b; }
+    label { display: block; font-size: 12px; font-weight: 700; margin: 14px 0 5px; color: #334155; }
+    input {
+      width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 10px;
+      font-size: 14px; outline: none; transition: border-color .15s, box-shadow .15s;
+    }
+    input:focus { border-color: #0284c7; box-shadow: 0 0 0 3px rgba(2,132,199,.15); }
+    button {
+      width: 100%; margin-top: 20px; background: #0284c7; color: #fff; border: 0;
+      padding: 12px; border-radius: 10px; font-size: 14px; font-weight: 700; cursor: pointer;
+    }
+    button:hover { background: #0369a1; }
+    .err {
+      margin-top: 14px; padding: 9px 12px; border-radius: 9px;
+      background: #fee2e2; color: #991b1b; font-size: 12.5px; font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <form class="card" onsubmit="doLogin(event)">
+    <div class="brand">
+      <div class="brand-icon">🦀</div>
+      <div>
+        <h1>Farm License Admin</h1>
+        <p>Sign in to manage licenses &amp; releases</p>
+      </div>
+    </div>
+    <label for="u">Username</label>
+    <input id="u" type="text" placeholder="admin" autocomplete="username" required autofocus>
+    <label for="p">Password</label>
+    <input id="p" type="password" placeholder="Enter password" autocomplete="current-password" required>
+    <button type="submit" id="btn">Sign In</button>
+    <div class="err" id="err" hidden></div>
+  </form>
+  <script>
+    async function doLogin(e) {
+      e.preventDefault();
+      var btn = document.getElementById('btn');
+      var err = document.getElementById('err');
+      err.hidden = true;
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
+      try {
+        var res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('u').value.trim(),
+            password: document.getElementById('p').value
+          })
+        });
+        if (res.ok) {
+          location.href = '/';
+          return;
+        }
+        var data = await res.json().catch(function() { return {}; });
+        err.textContent = data.error || 'Invalid username or password';
+        err.hidden = false;
+      } catch (ex) {
+        err.textContent = 'Network error. Please try again.';
+        err.hidden = false;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Sign In';
+      }
+    }
+  </script>
+</body>
+</html>`;
+
+function loadClients() {
+  try {
+    if (fs.existsSync(CLIENTS_FILE)) {
+      return JSON.parse(fs.readFileSync(CLIENTS_FILE, 'utf8'));
+    }
+  } catch (e) {}
+  return [];
+}
+
+function saveClientRecord(result) {
+  const list = loadClients();
+  const p = result.payload;
+  const idx = list.findIndex(x => x.deviceId === p.d);
+  const rec = {
+    client: p.c,
+    deviceId: p.d,
+    expiresAt: p.e,
+    blocked: !!p.b,
+    code: result.code,
+    updatedAt: new Date().toISOString()
+  };
+  if (idx >= 0) list[idx] = rec;
+  else list.unshift(rec);
+  fs.writeFileSync(CLIENTS_FILE, JSON.stringify(list, null, 2), 'utf8');
+  return list;
+}
+
+const HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Farm License Admin</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --sidebar: #0f172a;
+      --sidebar-hover: #1e293b;
+      --sidebar-active: #0284c7;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #0284c7;
+      --primary-hover: #0369a1;
+      --ok: #16a34a;
+      --ok-bg: #dcfce7;
+      --ok-text: #166534;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --danger-bg: #fee2e2;
+      --danger-text: #991b1b;
+      --warn-bg: #fef3c7;
+      --warn-text: #92400e;
+      --radius: 14px;
+      --shadow: 0 1px 3px rgba(15,23,42,.06), 0 8px 24px rgba(15,23,42,.04);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+    .app { display: flex; min-height: 100vh; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 248px; flex-shrink: 0; background: var(--sidebar); color: #e2e8f0;
+      display: flex; flex-direction: column; position: fixed; inset: 0 auto 0 0; z-index: 40;
+      transition: transform .22s ease;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 12px; padding: 22px 20px 18px;
+      border-bottom: 1px solid rgba(255,255,255,.08);
+    }
+    .brand-icon {
+      width: 40px; height: 40px; border-radius: 11px;
+      background: linear-gradient(135deg, #0284c7, #0b3a75);
+      display: flex; align-items: center; justify-content: center; font-size: 20px;
+      box-shadow: 0 4px 12px rgba(2,132,199,.35);
+    }
+    .brand-text strong { display: block; font-size: 15px; color: #fff; letter-spacing: -.01em; }
+    .brand-text span { font-size: 11px; color: #94a3b8; }
+
+    .nav { padding: 14px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .nav-label {
+      font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em;
+      color: #64748b; padding: 10px 12px 6px;
+    }
+    .nav-btn {
+      display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
+      background: transparent; border: 0; color: #cbd5e1; padding: 10px 12px;
+      border-radius: 10px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+      transition: background .15s, color .15s;
+    }
+    .nav-btn:hover { background: var(--sidebar-hover); color: #fff; }
+    .nav-btn.active { background: var(--sidebar-active); color: #fff; box-shadow: 0 4px 12px rgba(2,132,199,.3); }
+    .nav-btn .ico { width: 18px; text-align: center; font-size: 15px; }
+    .nav-badge {
+      margin-left: auto; background: rgba(255,255,255,.14); color: #fff;
+      font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    }
+    .nav-btn.active .nav-badge { background: rgba(255,255,255,.25); }
+
+    .sidebar-foot {
+      padding: 14px 16px; border-top: 1px solid rgba(255,255,255,.08); font-size: 12px; color: #94a3b8;
+    }
+    .status-dot {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      background: #22c55e; margin-right: 7px; box-shadow: 0 0 0 3px rgba(34,197,94,.2);
+    }
+    .host-line { margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #64748b; word-break: break-all; }
+
+    /* Backdrop for mobile sidebar */
+    .backdrop { display: none; position: fixed; inset: 0; background: rgba(15,23,42,.5); z-index: 30; }
+
+    /* Main content */
+    .main { flex: 1; margin-left: 248px; display: flex; flex-direction: column; min-width: 0; }
+    .topbar {
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 16px 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      position: sticky; top: 0; z-index: 20;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .menu-btn {
+      display: none; background: var(--surface-alt); border: 1px solid var(--border);
+      color: var(--text); width: 38px; height: 38px; border-radius: 10px; font-size: 18px;
+      cursor: pointer; align-items: center; justify-content: center;
+    }
+    .topbar h1 { margin: 0; font-size: 19px; letter-spacing: -.015em; }
+    .topbar p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
+    .content { padding: 24px 28px 40px; max-width: 1160px; width: 100%; }
+    .view { display: none; flex-direction: column; gap: 20px; }
+    .view.active { display: flex; }
+
+    /* KPI grid */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px 20px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 6px;
+    }
+    .kpi-top { display: flex; align-items: center; justify-content: space-between; }
+    .kpi-label { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .kpi-ico {
+      width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+      font-size: 15px; background: var(--surface-alt);
+    }
+    .kpi-val { font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+    .kpi.ok .kpi-ico { background: var(--ok-bg); color: var(--ok-text); }
+    .kpi.blk .kpi-ico { background: var(--danger-bg); color: var(--danger-text); }
+    .kpi.ver .kpi-ico { background: #e0f2fe; color: #0369a1; }
+
+    /* Cards & grids */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 22px 24px; box-shadow: var(--shadow);
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 16px; flex-wrap: wrap;
+    }
+    .card-head h2 { margin: 0; font-size: 16px; letter-spacing: -.01em; }
+    .card-head p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+    .card-sub { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); }
+
+    /* Forms */
+    .field { margin-bottom: 14px; }
+    .field:last-child { margin-bottom: 0; }
+    label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 5px; color: #334155; }
+    input[type=text], input[type=number], input[type=date], input[type=datetime-local], select {
+      width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px;
+      font-size: 13.5px; color: var(--text); background: #fff; outline: none;
+      transition: border-color .15s, box-shadow .15s; font-family: inherit;
+    }
+    input[type=text]:focus, input[type=number]:focus, input[type=date]:focus, input[type=datetime-local]:focus, select:focus {
+      border-color: var(--primary); box-shadow: 0 0 0 3px rgba(2,132,199,.15);
+    }
+    .dt-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; align-items: end; }
+    .time-pick { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+    .time-pick select { padding: 10px 6px; text-align: center; font-weight: 600; cursor: pointer; }
+    .sub-lbl { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    .exp-preview {
+      margin-top: 8px; padding: 8px 11px; border-radius: 9px;
+      background: #f0f9ff; border: 1px solid #bae6fd; color: #0369a1;
+      font-size: 12.5px; font-weight: 700;
+    }
+    .preset-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .preset-btn {
+      background: var(--surface-alt); border: 1px solid var(--border); color: #334155;
+      padding: 5px 10px; border-radius: 8px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+      transition: background .15s, border-color .15s, color .15s;
+    }
+    .preset-btn:hover { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .check-row {
+      display: flex; align-items: center; gap: 8px; cursor: pointer;
+      font-size: 13px; font-weight: 600; color: #334155; margin: 4px 0 0;
+    }
+    .check-row input { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
+    .hint { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+
+    /* Buttons */
+    .btn-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+    button.btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      background: var(--primary); color: #fff; border: 0; padding: 10px 16px;
+      border-radius: 10px; font-weight: 700; cursor: pointer; font-size: 13px;
+      transition: background .15s, transform .05s;
+    }
+    button.btn:hover { background: var(--primary-hover); }
+    button.btn:active { transform: translateY(1px); }
+    button.btn.danger { background: var(--danger); }
+    button.btn.danger:hover { background: var(--danger-hover); }
+    button.btn.ghost { background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); }
+    button.btn.ghost:hover { background: #e2e8f0; }
+    button.btn.sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+
+    /* Output panel */
+    .out-empty {
+      border: 1px dashed #cbd5e1; border-radius: 12px; padding: 36px 20px; text-align: center;
+      color: var(--muted); font-size: 13px; background: var(--surface-alt);
+    }
+    .out-box { display: flex; flex-direction: column; gap: 12px; }
+    .out-meta {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: var(--surface-alt); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 14px; font-size: 13px; flex-wrap: wrap;
+    }
+    pre.code-out {
+      background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 10px;
+      white-space: pre-wrap; word-break: break-all; font-size: 11.5px; margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 220px; overflow: auto;
+    }
+
+    /* Tables & toolbar */
+    .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .toolbar input[type=text] { width: 240px; padding: 8px 12px; font-size: 13px; }
+    .toolbar select { width: auto; min-width: 130px; padding: 8px 10px; font-size: 13px; }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 580px; }
+    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    th {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+      color: var(--muted); background: var(--surface-alt);
+    }
+    tbody tr:hover td { background: #f8fafc; }
+    tbody tr:last-child td { border-bottom: 0; }
+    code.dev {
+      background: #f1f5f9; color: #0f172a; padding: 3px 7px; border-radius: 6px;
+      font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .actions-cell { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    /* Pills */
+    .pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap;
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok-text); }
+    .pill.blk { background: var(--danger-bg); color: var(--danger-text); }
+    .pill.info { background: #e0f2fe; color: #0369a1; }
+    .pill.warn { background: var(--warn-bg); color: var(--warn-text); }
+
+    /* Version preview card */
+    .preview-card {
+      background: linear-gradient(135deg, #0f172a, #1e293b); color: #fff;
+      border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .preview-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #38bdf8; }
+    .preview-ver { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+    .preview-notes { font-size: 13px; color: #cbd5e1; margin: 0; line-height: 1.45; }
+    .preview-url {
+      font-size: 11.5px; color: #94a3b8; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      word-break: break-all; background: rgba(255,255,255,.06); padding: 8px 10px; border-radius: 8px;
+    }
+    .quick-grid { display: flex; gap: 10px; flex-wrap: wrap; }
+    .empty-state { padding: 28px 16px; text-align: center; color: var(--muted); font-size: 13px; }
+    .pager {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); flex-wrap: wrap;
+    }
+    .pager-info { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+    .pager-btns { display: flex; align-items: center; gap: 8px; }
+    button.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+    /* Toast */
+    #toast {
+      position: fixed; right: 24px; bottom: 24px; z-index: 60;
+      background: #0f172a; color: #fff; padding: 12px 18px; border-radius: 11px;
+      font-size: 13px; font-weight: 600; box-shadow: 0 12px 32px rgba(15,23,42,.25);
+      opacity: 0; transform: translateY(12px); pointer-events: none;
+      transition: opacity .2s ease, transform .2s ease;
+    }
+    #toast.show { opacity: 1; transform: translateY(0); }
+    #toast.ok { background: #166534; }
+    #toast.err { background: #991b1b; }
+
+    /* Modal */
+    .modal-bg {
+      position: fixed; inset: 0; z-index: 50; background: rgba(15,23,42,.55);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-bg[hidden] { display: none; }
+    .modal-card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      padding: 22px 24px; width: 100%; max-width: 480px; box-shadow: 0 24px 64px rgba(15,23,42,.25);
+    }
+    .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .modal-head h3 { margin: 0; font-size: 16px; }
+    .modal-head p { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); }
+    .modal-close {
+      background: var(--surface-alt); border: 1px solid var(--border); color: var(--text);
+      width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 15px;
+    }
+    .modal-close:hover { background: #e2e8f0; }
+
+    /* Responsive */
+    @media (max-width: 980px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 768px) {
+      .sidebar { transform: translateX(-100%); }
+      .sidebar.open { transform: translateX(0); }
+      .backdrop.open { display: block; }
+      .main { margin-left: 0; }
+      .menu-btn { display: inline-flex; }
+      .topbar { padding: 14px 16px; }
+      .content { padding: 16px 16px 32px; }
+      .toolbar input[type=text] { width: 100%; }
+      .field-row, .dt-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-icon">🦀</div>
+        <div class="brand-text">
+          <strong>Farm License</strong>
+          <span>Admin Console</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <div class="nav-label">Menu</div>
+        <button class="nav-btn active" data-view="dashboard" onclick="switchView('dashboard')">
+          <span class="ico">📊</span><span>Dashboard</span>
+        </button>
+        <button class="nav-btn" data-view="clients" onclick="switchView('clients')">
+          <span class="ico">👥</span><span>Clients</span>
+          <span class="nav-badge" id="nav-clients-count">0</span>
+        </button>
+        <button class="nav-btn" data-view="updates" onclick="switchView('updates')">
+          <span class="ico">🚀</span><span>App Updates</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div><span class="status-dot"></span>Server Online</div>
+        <div class="host-line" id="host-label">127.0.0.1:4545</div>
+        <button class="nav-btn" style="margin-top:10px;padding:8px 10px;background:rgba(255,255,255,.06);color:#fca5a5" onclick="logout()">
+          <span class="ico">🚪</span><span>Sign Out</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="backdrop" id="backdrop" onclick="toggleSidebar(false)"></div>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-btn" onclick="toggleSidebar()" aria-label="Menu">☰</button>
+          <div>
+            <h1 id="page-title">Dashboard</h1>
+            <p id="page-sub">Overview of client licenses and app releases.</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn ghost sm" onclick="refreshAll()">↻ Refresh</button>
+          <button class="btn sm" onclick="openGenerateModal()">+ Generate License</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- Dashboard View -->
+        <section class="view active" id="view-dashboard">
+          <div class="kpi-grid">
+            <div class="kpi">
+              <div class="kpi-top"><span class="kpi-label">Total Clients</span><span class="kpi-ico">👥</span></div>
+              <div class="kpi-val" id="kpi-total">0</div>
+              <div class="kpi-sub">Registered devices</div>
+            </div>
+            <div class="kpi ok">
+              <div class="kpi-top"><span class="kpi-label">Active</span><span class="kpi-ico">✓</span></div>
+              <div class="kpi-val" id="kpi-active">0</div>
+              <div class="kpi-sub">Currently enabled</div>
+            </div>
+            <div class="kpi blk">
+              <div class="kpi-top"><span class="kpi-label">Blocked</span><span class="kpi-ico">⛔</span></div>
+              <div class="kpi-val" id="kpi-blocked">0</div>
+              <div class="kpi-sub">Access suspended</div>
+            </div>
+            <div class="kpi ver">
+              <div class="kpi-top"><span class="kpi-label">App Version</span><span class="kpi-ico">📦</span></div>
+              <div class="kpi-val" id="kpi-ver">–</div>
+              <div class="kpi-sub" id="kpi-ver-sub">Version code –</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Quick Actions</h2>
+                <p>Common licensing and release tasks.</p>
+              </div>
+            </div>
+            <div class="quick-grid">
+              <button class="btn" onclick="openGenerateModal()">🔑 Generate License</button>
+              <button class="btn ghost" onclick="switchView('clients')">👥 Manage Clients</button>
+              <button class="btn ghost" onclick="switchView('updates')">🚀 Broadcast Update</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Recent Clients</h2>
+                <p>Latest license updates across registered devices.</p>
+              </div>
+              <div class="toolbar">
+                <button class="btn sm" onclick="openGenerateModal()">+ Generate License</button>
+                <button class="btn ghost sm" onclick="switchView('clients')">View all →</button>
+              </div>
+            </div>
+            <div id="recent-clients-wrap" class="table-wrap"><div class="empty-state">Loading...</div></div>
+            <div id="recent-clients-pager" class="pager" hidden>
+              <span class="pager-info" id="rc-pager-info">Page 1 of 1</span>
+              <div class="pager-btns">
+                <button class="btn ghost sm" id="rc-prev" onclick="changeRcPage(-1)">← Previous</button>
+                <button class="btn ghost sm" id="rc-next" onclick="changeRcPage(1)">Next →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Clients View -->
+        <section class="view" id="view-clients">
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Saved Clients</h2>
+                <p>Renew, block, or copy license codes for any registered device.</p>
+              </div>
+              <div class="toolbar">
+                <input id="client-search" type="text" placeholder="Search name or device ID..." autocomplete="off" oninput="clPage=1;renderClients()">
+                <select id="client-filter" onchange="clPage=1;renderClients()">
+                  <option value="all">All Status</option>
+                  <option value="active">Active Only</option>
+                  <option value="blocked">Blocked Only</option>
+                </select>
+                <button class="btn sm" onclick="openGenerateModal()">+ Generate License</button>
+              </div>
+            </div>
+            <div id="clients-wrap" class="table-wrap"><div class="empty-state">Loading...</div></div>
+            <div id="clients-pager" class="pager" hidden>
+              <span class="pager-info" id="cl-pager-info">Page 1 of 1</span>
+              <div class="pager-btns">
+                <button class="btn ghost sm" id="cl-prev" onclick="changeClPage(-1)">← Previous</button>
+                <button class="btn ghost sm" id="cl-next" onclick="changeClPage(1)">Next →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- App Updates View -->
+        <section class="view" id="view-updates">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>App Update Broadcast</h2>
+                  <p>Clients on an older version code will receive an in-app update prompt.</p>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="uv-code">Version Code</label>
+                  <input id="uv-code" type="number" min="1" value="1">
+                </div>
+                <div class="field">
+                  <label for="uv-name">Version Name</label>
+                  <input id="uv-name" type="text" placeholder="e.g. 1.2">
+                </div>
+              </div>
+              <div class="field">
+                <label for="uv-url">APK Download URL</label>
+                <input id="uv-url" type="text" placeholder="e.g. http://10.0.2.2:4545/downloads/crab_farming.apk">
+                <div class="hint">Place APK files in <code>farm-license-tool/downloads/</code> for direct in-app updates.</div>
+              </div>
+              <div class="field">
+                <label for="uv-notes">Release Notes</label>
+                <input id="uv-notes" type="text" placeholder="e.g. Bug fixes and performance improvements">
+              </div>
+              <label class="check-row">
+                <input id="uv-force" type="checkbox"> Force update (hide "Later" button)
+              </label>
+              <div class="btn-row">
+                <button class="btn" onclick="saveVersion()">Save Update Info</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Live Release Summary</h2>
+                  <p>Served publicly at <code>/app-version.json</code></p>
+                </div>
+              </div>
+              <div class="preview-card">
+                <div class="preview-label">Currently Broadcasted</div>
+                <div class="preview-ver" id="pv-ver">v1.0 (Code 1)</div>
+                <div><span class="pill info" id="pv-force">Optional Update</span></div>
+                <p class="preview-notes" id="pv-notes">No release notes specified.</p>
+                <div class="preview-url" id="pv-url">No APK URL configured</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Version History</h2>
+                <p>Persisted log of every saved release version code.</p>
+              </div>
+            </div>
+            <div id="uv-history-wrap" class="table-wrap"><div class="empty-state">Loading...</div></div>
+            <div id="uv-history-pager" class="pager" hidden>
+              <span class="pager-info" id="vh-pager-info">Page 1 of 1</span>
+              <div class="pager-btns">
+                <button class="btn ghost sm" id="vh-prev" onclick="changeVhPage(-1)">← Previous</button>
+                <button class="btn ghost sm" id="vh-next" onclick="changeVhPage(1)">Next →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="renew-modal" hidden onclick="if(event.target===this)closeRenewModal()">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3>Set License Expiry</h3>
+          <p id="rm-client-info">–</p>
+        </div>
+        <button type="button" class="modal-close" onclick="closeRenewModal()" aria-label="Close">✕</button>
+      </div>
+      <div class="field">
+        <label>Expiry Date &amp; Time</label>
+        <div class="dt-grid">
+          <div>
+            <span class="sub-lbl">Date</span>
+            <input id="rm-date" type="date" onchange="updateRmPreview()">
+          </div>
+          <div>
+            <span class="sub-lbl">Time (Hour · Min · AM/PM)</span>
+            <div class="time-pick">
+              <select id="rm-hour" onchange="updateRmPreview()" aria-label="Hour"></select>
+              <select id="rm-min" onchange="updateRmPreview()" aria-label="Minute"></select>
+              <select id="rm-ampm" onchange="updateRmPreview()" aria-label="AM or PM">
+                <option value="AM">AM</option>
+                <option value="PM">PM</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="exp-preview" id="rm-preview">Selected: –</div>
+        <div class="preset-row">
+          <button type="button" class="preset-btn" onclick="setRmPreset('hour')">+1 Hour</button>
+          <button type="button" class="preset-btn" onclick="setRmPreset('day')">+1 Day</button>
+          <button type="button" class="preset-btn" onclick="setRmPreset('week')">+1 Week</button>
+          <button type="button" class="preset-btn" onclick="setRmPreset('month')">+1 Month</button>
+          <button type="button" class="preset-btn" onclick="setRmPreset('year')">+1 Year</button>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" onclick="closeRenewModal()">Cancel</button>
+        <button type="button" class="btn" onclick="confirmRenewModal()">Save Expiry</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="generate-modal" hidden onclick="if(event.target===this)closeGenerateModal()">
+    <div class="modal-card" style="max-width:540px;max-height:92vh;overflow-y:auto">
+      <div class="modal-head">
+        <div>
+          <h3>Generate License</h3>
+          <p>Issue a signed license code or block a client device.</p>
+        </div>
+        <button type="button" class="modal-close" onclick="closeGenerateModal()" aria-label="Close">✕</button>
+      </div>
+      <div id="gen-form-step">
+        <div class="field">
+          <label for="client">Client Name</label>
+          <input id="client" type="text" placeholder="e.g. Kochi Crab Farm" autocomplete="off" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="deviceId">Client Device ID</label>
+          <input id="deviceId" type="text" placeholder="e.g. CRAB-8F3A-91C2" autocomplete="off" autocorrect="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label>Expiry Date &amp; Time</label>
+          <div class="dt-grid">
+            <div>
+              <span class="sub-lbl">Date</span>
+              <input id="exp-date" type="date" onchange="updateExpiryPreview()">
+            </div>
+            <div>
+              <span class="sub-lbl">Time (Hour · Min · AM/PM)</span>
+              <div class="time-pick">
+                <select id="exp-hour" onchange="updateExpiryPreview()" aria-label="Hour"></select>
+                <select id="exp-min" onchange="updateExpiryPreview()" aria-label="Minute"></select>
+                <select id="exp-ampm" onchange="updateExpiryPreview()" aria-label="AM or PM">
+                  <option value="AM">AM</option>
+                  <option value="PM">PM</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="exp-preview" id="exp-preview">Selected: –</div>
+          <div class="preset-row">
+            <button type="button" class="preset-btn" onclick="setExpiryPreset('hour')">+1 Hour</button>
+            <button type="button" class="preset-btn" onclick="setExpiryPreset('day')">+1 Day</button>
+            <button type="button" class="preset-btn" onclick="setExpiryPreset('week')">+1 Week</button>
+            <button type="button" class="preset-btn" onclick="setExpiryPreset('month')">+1 Month</button>
+            <button type="button" class="preset-btn" onclick="setExpiryPreset('year')">+1 Year</button>
+          </div>
+          <div class="hint">Uses your local timezone. Ignored when blocking a device.</div>
+        </div>
+        <div class="btn-row" style="justify-content:flex-end">
+          <button type="button" class="btn ghost" onclick="closeGenerateModal()">Cancel</button>
+          <button type="button" class="btn danger" onclick="gen(true)">Block Device</button>
+          <button type="button" class="btn" onclick="gen(false)">Generate License</button>
+        </div>
+      </div>
+      <div id="out-box" class="out-box" hidden>
+        <div class="out-meta">
+          <div><strong id="out-client">–</strong> · <code class="dev" id="out-device">–</code></div>
+          <span id="out-pill" class="pill ok">Active</span>
+        </div>
+        <div>
+          <label>License Code (WhatsApp)</label>
+          <pre class="code-out" id="out-code"></pre>
+          <div class="btn-row" style="margin-top:8px">
+            <button type="button" class="btn sm" onclick="copyLastCode()">Copy Code</button>
+          </div>
+        </div>
+        <div>
+          <label id="out-json-label">Remote JSON</label>
+          <pre class="code-out" id="out-json"></pre>
+          <div class="btn-row" style="margin-top:8px">
+            <button type="button" class="btn ghost sm" onclick="copyLastJson()">Copy JSON</button>
+          </div>
+        </div>
+        <div class="btn-row" style="justify-content:flex-end">
+          <button type="button" class="btn" onclick="closeGenerateModal()">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    var clientsCache = [];
+    var clPage = 1;
+    var rcPage = 1;
+    var TABLE_PAGE_SIZE = 5;
+    var currentVersion = { versionCode: 1, versionName: '1.0', apkUrl: '', notes: '', forceUpdate: false };
+    var versionHistoryCache = [];
+    var vhPage = 1;
+    var VH_PAGE_SIZE = 5;
+    var lastResult = null;
+    var toastTimer = null;
+
+    var VIEW_META = {
+      dashboard: { title: 'Dashboard', sub: 'Overview of client licenses and app releases.' },
+      clients: { title: 'Clients', sub: 'Search, renew, block, or copy codes for registered devices.' },
+      updates: { title: 'App Updates', sub: 'Publish APK releases and review version history.' }
+    };
+
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function toast(msg, kind) {
+      var el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = 'show' + (kind ? ' ' + kind : '');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function() { el.className = ''; }, 2600);
+    }
+
+    function toggleSidebar(force) {
+      var sb = document.getElementById('sidebar');
+      var bd = document.getElementById('backdrop');
+      var open = typeof force === 'boolean' ? force : !sb.classList.contains('open');
+      sb.classList.toggle('open', open);
+      bd.classList.toggle('open', open);
+    }
+
+    function switchView(name) {
+      var btns = document.querySelectorAll('.nav-btn');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].classList.toggle('active', btns[i].getAttribute('data-view') === name);
+      }
+      var views = document.querySelectorAll('.view');
+      for (var j = 0; j < views.length; j++) {
+        views[j].classList.toggle('active', views[j].id === 'view-' + name);
+      }
+      var meta = VIEW_META[name] || VIEW_META.dashboard;
+      document.getElementById('page-title').textContent = meta.title;
+      document.getElementById('page-sub').textContent = meta.sub;
+      toggleSidebar(false);
+    }
+
+    function formatExpiry(iso) {
+      if (!iso) return '–';
+      var d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso).slice(0, 16);
+      function pad(n) { return (n < 10 ? '0' : '') + n; }
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+        pad(d.getHours()) + ':' + pad(d.getMinutes());
+    }
+
+    var renewTarget = null;
+
+    function fillPickerOptions(hrId, minId) {
+      var hrSel = document.getElementById(hrId);
+      var minSel = document.getElementById(minId);
+      if (!hrSel || !minSel) return;
+      var hrHtml = '';
+      for (var h = 1; h <= 12; h++) {
+        var hv = (h < 10 ? '0' : '') + h;
+        hrHtml += '<option value="' + h + '">' + hv + '</option>';
+      }
+      hrSel.innerHTML = hrHtml;
+      var minHtml = '';
+      for (var m = 0; m < 60; m++) {
+        var mv = (m < 10 ? '0' : '') + m;
+        minHtml += '<option value="' + m + '">' + mv + '</option>';
+      }
+      minSel.innerHTML = minHtml;
+    }
+
+    function initTimePickers() {
+      fillPickerOptions('exp-hour', 'exp-min');
+      fillPickerOptions('rm-hour', 'rm-min');
+    }
+
+    function readPickerDate(prefix) {
+      var dateStr = document.getElementById(prefix + '-date').value;
+      if (!dateStr) return null;
+      var parts = dateStr.split('-');
+      if (parts.length !== 3) return null;
+      var hr12 = parseInt(document.getElementById(prefix + '-hour').value, 10) || 12;
+      var min = parseInt(document.getElementById(prefix + '-min').value, 10) || 0;
+      var ampm = document.getElementById(prefix + '-ampm').value || 'AM';
+      var hr24 = hr12 % 12;
+      if (ampm === 'PM') hr24 += 12;
+      var d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10), hr24, min, 0, 0);
+      return isNaN(d.getTime()) ? null : d;
+    }
+
+    function writePickerDate(prefix, d) {
+      function pad(n) { return (n < 10 ? '0' : '') + n; }
+      document.getElementById(prefix + '-date').value = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+      var hr24 = d.getHours();
+      var ampm = hr24 >= 12 ? 'PM' : 'AM';
+      var hr12 = hr24 % 12;
+      if (hr12 === 0) hr12 = 12;
+      document.getElementById(prefix + '-hour').value = String(hr12);
+      document.getElementById(prefix + '-min').value = String(d.getMinutes());
+      document.getElementById(prefix + '-ampm').value = ampm;
+    }
+
+    function presetDate(kind) {
+      var d = new Date();
+      if (kind === 'hour') d.setHours(d.getHours() + 1);
+      else if (kind === 'day') d.setDate(d.getDate() + 1);
+      else if (kind === 'week') d.setDate(d.getDate() + 7);
+      else if (kind === 'year') d.setFullYear(d.getFullYear() + 1);
+      else d.setMonth(d.getMonth() + 1);
+      return d;
+    }
+
+    function getSelectedExpiryDate() {
+      return readPickerDate('exp');
+    }
+
+    function updateExpiryPreview() {
+      var pv = document.getElementById('exp-preview');
+      if (!pv) return;
+      var d = readPickerDate('exp');
+      pv.textContent = d ? 'Selected: ' + formatExpiry(d.toISOString()) : 'Selected: –';
+    }
+
+    function setExpiryPreset(kind) {
+      writePickerDate('exp', presetDate(kind));
+      updateExpiryPreview();
+    }
+
+    function updateRmPreview() {
+      var pv = document.getElementById('rm-preview');
+      if (!pv) return;
+      var d = readPickerDate('rm');
+      pv.textContent = d ? 'Selected: ' + formatExpiry(d.toISOString()) : 'Selected: –';
+    }
+
+    function setRmPreset(kind) {
+      writePickerDate('rm', presetDate(kind));
+      updateRmPreview();
+    }
+
+    function openRenewModal(deviceId) {
+      var found = clientsCache.find(function(c) { return c.deviceId === deviceId; });
+      if (!found) return;
+      renewTarget = found;
+      document.getElementById('rm-client-info').textContent = found.client + ' · ' + found.deviceId;
+      var existing = !found.blocked && found.expiresAt ? new Date(found.expiresAt) : null;
+      var initial = (existing && !isNaN(existing.getTime()) && existing.getTime() > Date.now()) ? existing : presetDate('month');
+      writePickerDate('rm', initial);
+      updateRmPreview();
+      document.getElementById('renew-modal').hidden = false;
+    }
+
+    function closeRenewModal() {
+      renewTarget = null;
+      document.getElementById('renew-modal').hidden = true;
+    }
+
+    async function confirmRenewModal() {
+      if (!renewTarget) return;
+      var d = readPickerDate('rm');
+      if (!d) {
+        toast('Select a valid expiry date and time', 'err');
+        return;
+      }
+      var target = renewTarget;
+      var ok = await gen(false, {
+        client: target.client,
+        deviceId: target.deviceId,
+        expiresAt: d.toISOString(),
+        blocked: false
+      });
+      if (ok) closeRenewModal();
+    }
+
+    function openGenerateModal() {
+      resetGenerateModal();
+      document.getElementById('generate-modal').hidden = false;
+      setTimeout(function() {
+        var el = document.getElementById('client');
+        if (el) el.focus();
+      }, 50);
+    }
+
+    function resetGenerateModal() {
+      document.getElementById('client').value = '';
+      document.getElementById('deviceId').value = '';
+      lastResult = null;
+      document.getElementById('out-code').textContent = '';
+      document.getElementById('out-json').textContent = '';
+      document.getElementById('gen-form-step').hidden = false;
+      document.getElementById('out-box').hidden = true;
+      setExpiryPreset('month');
+    }
+
+    function closeGenerateModal() {
+      document.getElementById('generate-modal').hidden = true;
+    }
+
+    function showResult(data) {
+      lastResult = data;
+      document.getElementById('gen-form-step').hidden = true;
+      document.getElementById('out-box').hidden = false;
+      document.getElementById('out-client').textContent = data.payload.c;
+      document.getElementById('out-device').textContent = data.payload.d;
+      var pill = document.getElementById('out-pill');
+      if (data.payload.b) {
+        pill.className = 'pill blk';
+        pill.textContent = 'BLOCKED';
+      } else {
+        pill.className = 'pill ok';
+        pill.textContent = 'Expires ' + formatExpiry(data.payload.e);
+      }
+      document.getElementById('out-code').textContent = data.code;
+      document.getElementById('out-json-label').textContent = 'Remote JSON (/licenses/' + data.payload.d + '.json)';
+      document.getElementById('out-json').textContent = JSON.stringify({
+        deviceId: data.payload.d,
+        code: data.code,
+        blocked: !!data.payload.b
+      }, null, 2);
+      document.getElementById('generate-modal').hidden = false;
+    }
+
+    function copyText(text, label) {
+      if (!navigator.clipboard) {
+        toast('Clipboard unavailable', 'err');
+        return;
+      }
+      navigator.clipboard.writeText(text).then(function() {
+        toast(label || 'Copied!', 'ok');
+      }).catch(function() {
+        toast('Failed to copy', 'err');
+      });
+    }
+
+    function copyLastCode() {
+      if (lastResult) copyText(lastResult.code, 'License code copied!');
+    }
+
+    function copyLastJson() {
+      if (!lastResult) return;
+      copyText(JSON.stringify({
+        deviceId: lastResult.payload.d,
+        code: lastResult.code,
+        blocked: !!lastResult.payload.b
+      }, null, 2), 'Remote JSON copied!');
+    }
+
+    function copyClientCode(deviceId) {
+      var found = clientsCache.find(function(c) { return c.deviceId === deviceId; });
+      if (found && found.code) copyText(found.code, 'Code copied for ' + found.client);
+    }
+
+    function renewClient(deviceId) {
+      openRenewModal(deviceId);
+    }
+
+    function blockClient(deviceId) {
+      var found = clientsCache.find(function(c) { return c.deviceId === deviceId; });
+      if (!found) return;
+      gen(true, { client: found.client, deviceId: found.deviceId, months: 0, blocked: true });
+    }
+
+    async function gen(blocked, override) {
+      var body;
+      if (override) {
+        body = override;
+      } else {
+        var expIso = '';
+        if (!blocked) {
+          var parsedExp = getSelectedExpiryDate();
+          if (!parsedExp) {
+            toast('Select a valid expiry date and time', 'err');
+            return;
+          }
+          expIso = parsedExp.toISOString();
+        }
+        body = {
+          client: document.getElementById('client').value.trim(),
+          deviceId: document.getElementById('deviceId').value.trim(),
+          expiresAt: expIso,
+          blocked: !!blocked
+        };
+      }
+      if (!body.client || !body.deviceId) {
+        toast('Enter both client name and device ID', 'err');
+        return;
+      }
+      try {
+        var res = await fetch('/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          toast('Error: ' + (data.error || 'Request failed'), 'err');
+          return false;
+        }
+        showResult(data);
+        toast(blocked ? 'Device blocked: ' + data.payload.d : 'License generated for ' + data.payload.c, 'ok');
+        loadClients();
+        return true;
+      } catch (e) {
+        toast('Network error', 'err');
+        return false;
+      }
+    }
+
+    async function deleteClient(deviceId) {
+      var found = clientsCache.find(function(c) { return c.deviceId === deviceId; });
+      if (!found) return;
+      if (!confirm('Delete client "' + found.client + '" (' + found.deviceId + ')?')) return;
+      try {
+        var res = await fetch('/api/clients/' + encodeURIComponent(deviceId), { method: 'DELETE' });
+        if (!res.ok) {
+          toast('Failed to delete client', 'err');
+          return;
+        }
+        var data = await res.json();
+        clientsCache = data.clients || [];
+        renderDashboard();
+        renderClients();
+        toast('Deleted client: ' + found.deviceId, 'ok');
+      } catch (e) {
+        toast('Network error deleting client', 'err');
+      }
+    }
+
+    function buildClientRow(c) {
+      var badge = c.blocked
+        ? '<span class="pill blk">BLOCKED</span>'
+        : '<span class="pill ok">Active · ' + esc(formatExpiry(c.expiresAt)) + '</span>';
+      var idArg = JSON.stringify(c.deviceId).replace(/"/g, '&quot;');
+      return '<tr>' +
+        '<td><strong>' + esc(c.client) + '</strong></td>' +
+        '<td><code class="dev">' + esc(c.deviceId) + '</code></td>' +
+        '<td>' + badge + '</td>' +
+        '<td><div class="actions-cell">' +
+          '<button class="btn sm" onclick="renewClient(' + idArg + ')">Set Expiry</button>' +
+          '<button class="btn sm danger" onclick="blockClient(' + idArg + ')">Block</button>' +
+          '<button class="btn sm ghost" onclick="copyClientCode(' + idArg + ')">Copy Code</button>' +
+          '<button class="btn sm ghost" style="color:#dc2626;border-color:#fecaca" onclick="deleteClient(' + idArg + ')">Delete</button>' +
+        '</div></td></tr>';
+    }
+
+    function renderClients() {
+      var wrap = document.getElementById('clients-wrap');
+      var pager = document.getElementById('clients-pager');
+      var q = (document.getElementById('client-search').value || '').toLowerCase().trim();
+      var filter = document.getElementById('client-filter').value || 'all';
+      var list = clientsCache.filter(function(c) {
+        if (filter === 'active' && c.blocked) return false;
+        if (filter === 'blocked' && !c.blocked) return false;
+        if (q) {
+          var hay = ((c.client || '') + ' ' + (c.deviceId || '')).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+      if (!list.length) {
+        wrap.innerHTML = '<div class="empty-state">' + (clientsCache.length ? 'No matching clients found.' : 'No clients saved yet.') + '</div>';
+        pager.hidden = true;
+        return;
+      }
+      var totalPages = Math.max(1, Math.ceil(list.length / TABLE_PAGE_SIZE));
+      if (clPage > totalPages) clPage = totalPages;
+      if (clPage < 1) clPage = 1;
+      var start = (clPage - 1) * TABLE_PAGE_SIZE;
+      var slice = list.slice(start, start + TABLE_PAGE_SIZE);
+      wrap.innerHTML = '<table><thead><tr><th>Client</th><th>Device ID</th><th>Status / Expiry</th><th>Actions</th></tr></thead><tbody>' +
+        slice.map(buildClientRow).join('') + '</tbody></table>';
+      pager.hidden = false;
+      document.getElementById('cl-pager-info').textContent = 'Page ' + clPage + ' of ' + totalPages + ' · ' + list.length + ' total';
+      document.getElementById('cl-prev').disabled = clPage <= 1;
+      document.getElementById('cl-next').disabled = clPage >= totalPages;
+    }
+
+    function changeClPage(delta) {
+      clPage += delta;
+      renderClients();
+    }
+
+    function renderDashboard() {
+      var total = clientsCache.length;
+      var blocked = clientsCache.filter(function(c) { return !!c.blocked; }).length;
+      var active = total - blocked;
+      document.getElementById('kpi-total').textContent = total;
+      document.getElementById('kpi-active').textContent = active;
+      document.getElementById('kpi-blocked').textContent = blocked;
+      document.getElementById('nav-clients-count').textContent = total;
+
+      var recentWrap = document.getElementById('recent-clients-wrap');
+      var pager = document.getElementById('recent-clients-pager');
+      if (!clientsCache.length) {
+        recentWrap.innerHTML = '<div class="empty-state">No clients saved yet. Generate your first license to get started.</div>';
+        pager.hidden = true;
+        return;
+      }
+      var totalPages = Math.max(1, Math.ceil(clientsCache.length / TABLE_PAGE_SIZE));
+      if (rcPage > totalPages) rcPage = totalPages;
+      if (rcPage < 1) rcPage = 1;
+      var start = (rcPage - 1) * TABLE_PAGE_SIZE;
+      var slice = clientsCache.slice(start, start + TABLE_PAGE_SIZE);
+      recentWrap.innerHTML = '<table><thead><tr><th>Client</th><th>Device ID</th><th>Status / Expiry</th><th>Actions</th></tr></thead><tbody>' +
+        slice.map(buildClientRow).join('') + '</tbody></table>';
+      pager.hidden = false;
+      document.getElementById('rc-pager-info').textContent = 'Page ' + rcPage + ' of ' + totalPages + ' · ' + clientsCache.length + ' total';
+      document.getElementById('rc-prev').disabled = rcPage <= 1;
+      document.getElementById('rc-next').disabled = rcPage >= totalPages;
+    }
+
+    function changeRcPage(delta) {
+      rcPage += delta;
+      renderDashboard();
+    }
+
+    function renderVersionPreview(v) {
+      var code = v.versionCode || 1;
+      var name = v.versionName || '1.0';
+      document.getElementById('kpi-ver').textContent = 'v' + name;
+      document.getElementById('kpi-ver-sub').textContent = 'Version code ' + code;
+      document.getElementById('pv-ver').textContent = 'v' + name + ' (Code ' + code + ')';
+      var forcePill = document.getElementById('pv-force');
+      forcePill.className = 'pill ' + (v.forceUpdate ? 'warn' : 'info');
+      forcePill.textContent = v.forceUpdate ? 'Force Update' : 'Optional Update';
+      document.getElementById('pv-notes').textContent = v.notes || 'No release notes specified.';
+      document.getElementById('pv-url').textContent = v.apkUrl || 'No APK URL configured';
+    }
+
+    async function loadClients() {
+      try {
+        var res = await fetch('/api/clients');
+        clientsCache = await res.json();
+        renderDashboard();
+        renderClients();
+      } catch (e) {
+        toast('Failed to load clients', 'err');
+      }
+    }
+
+    async function loadVersion() {
+      try {
+        var res = await fetch('/api/app-version');
+        var v = await res.json();
+        currentVersion = v;
+        document.getElementById('uv-code').value = v.versionCode || 1;
+        document.getElementById('uv-name').value = v.versionName || '1.0';
+        document.getElementById('uv-url').value = v.apkUrl || '';
+        document.getElementById('uv-notes').value = v.notes || '';
+        document.getElementById('uv-force').checked = !!v.forceUpdate;
+        renderVersionPreview(v);
+      } catch (e) {
+        toast('Failed to load version info', 'err');
+      }
+    }
+
+    function renderVersionHistory() {
+      var wrap = document.getElementById('uv-history-wrap');
+      var pager = document.getElementById('uv-history-pager');
+      var list = versionHistoryCache;
+      if (!list.length) {
+        wrap.innerHTML = '<div class="empty-state">No version history yet.</div>';
+        pager.hidden = true;
+        return;
+      }
+      var totalPages = Math.max(1, Math.ceil(list.length / VH_PAGE_SIZE));
+      if (vhPage > totalPages) vhPage = totalPages;
+      if (vhPage < 1) vhPage = 1;
+      var start = (vhPage - 1) * VH_PAGE_SIZE;
+      var slice = list.slice(start, start + VH_PAGE_SIZE);
+
+      wrap.innerHTML = '<table><thead><tr><th>Code</th><th>Version</th><th>Notes</th><th>Type</th><th>Updated</th><th>Action</th></tr></thead><tbody>' +
+        slice.map(function(v, i) {
+          var globalIdx = start + i;
+          return '<tr>' +
+            '<td><strong>' + esc(v.versionCode) + '</strong>' + (globalIdx === 0 ? ' <span class="pill ok">Current</span>' : '') + '</td>' +
+            '<td>v' + esc(v.versionName || '–') + '</td>' +
+            '<td>' + esc(v.notes || '–') + '</td>' +
+            '<td>' + (v.forceUpdate ? '<span class="pill warn">Force</span>' : '<span class="pill info">Optional</span>') + '</td>' +
+            '<td>' + esc((v.updatedAt || '').slice(0, 10)) + '</td>' +
+            '<td><button class="btn sm danger" onclick="deleteVersionHistory(' + globalIdx + ')">Delete</button></td>' +
+          '</tr>';
+        }).join('') + '</tbody></table>';
+
+      pager.hidden = false;
+      document.getElementById('vh-pager-info').textContent = 'Page ' + vhPage + ' of ' + totalPages + ' · ' + list.length + ' total';
+      document.getElementById('vh-prev').disabled = vhPage <= 1;
+      document.getElementById('vh-next').disabled = vhPage >= totalPages;
+    }
+
+    function changeVhPage(delta) {
+      vhPage += delta;
+      renderVersionHistory();
+    }
+
+    async function deleteVersionHistory(idx) {
+      var item = versionHistoryCache[idx];
+      if (!item) return;
+      if (!confirm('Delete version v' + (item.versionName || '') + ' (Code ' + item.versionCode + ') from history?')) return;
+      try {
+        var res = await fetch('/api/app-version/history/' + idx, { method: 'DELETE' });
+        if (!res.ok) {
+          toast('Failed to delete history entry', 'err');
+          return;
+        }
+        var data = await res.json();
+        versionHistoryCache = data.history || [];
+        renderVersionHistory();
+        toast('History entry deleted', 'ok');
+      } catch (e) {
+        toast('Network error deleting entry', 'err');
+      }
+    }
+
+    async function loadVersionHistory() {
+      try {
+        var res = await fetch('/api/app-version/history');
+        versionHistoryCache = await res.json();
+        renderVersionHistory();
+      } catch (e) {
+        document.getElementById('uv-history-wrap').innerHTML = '<div class="empty-state">Failed to load version history.</div>';
+        document.getElementById('uv-history-pager').hidden = true;
+      }
+    }
+
+    async function saveVersion() {
+      try {
+        var res = await fetch('/api/app-version', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            versionCode: document.getElementById('uv-code').value,
+            versionName: document.getElementById('uv-name').value,
+            apkUrl: document.getElementById('uv-url').value,
+            notes: document.getElementById('uv-notes').value,
+            forceUpdate: document.getElementById('uv-force').checked
+          })
+        });
+        if (!res.ok) {
+          toast('Error saving update info', 'err');
+          return;
+        }
+        var saved = await res.json();
+        currentVersion = saved;
+        renderVersionPreview(saved);
+        loadVersionHistory();
+        toast('Update v' + saved.versionName + ' (code ' + saved.versionCode + ') saved!', 'ok');
+      } catch (e) {
+        toast('Network error saving update info', 'err');
+      }
+    }
+
+    async function logout() {
+      try {
+        await fetch('/api/logout', { method: 'POST' });
+      } catch (e) {}
+      location.href = '/login';
+    }
+
+    function refreshAll() {
+      loadClients();
+      loadVersion();
+      loadVersionHistory();
+      toast('Refreshed', 'ok');
+    }
+
+    document.getElementById('host-label').textContent = location.host || '127.0.0.1:4545';
+    initTimePickers();
+    setExpiryPreset('month');
+    loadClients();
+    loadVersion();
+    loadVersionHistory();
+  </script>
+</body>
+</html>`;
+
+const server = http.createServer((req, res) => {
+  const urlPath = (req.url || '/').split('?')[0];
+
+  // PUBLIC endpoint for mobile apps: GET /licenses/<DEVICE_ID>.json
+  const licMatch = urlPath.match(/^\/licenses\/([A-Za-z0-9_-]+)\.json$/);
+  if (req.method === 'GET' && licMatch) {
+    const deviceId = licMatch[1].toUpperCase();
+    const rec = loadClients().find(c => (c.deviceId || '').toUpperCase() === deviceId);
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!rec) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'License not found for ' + deviceId }));
+    }
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store'
+    });
+    return res.end(JSON.stringify({
+      deviceId: rec.deviceId,
+      code: rec.code,
+      blocked: !!rec.blocked
+    }, null, 2));
+  }
+
+  // PUBLIC endpoint for mobile apps: GET /app-version.json
+  if (req.method === 'GET' && urlPath === '/app-version.json') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store'
+    });
+    return res.end(JSON.stringify(loadAppVersion(), null, 2));
+  }
+
+  // PUBLIC endpoint for direct APK downloads: GET /downloads/<file>.apk
+  const dlMatch = urlPath.match(/^\/downloads\/([A-Za-z0-9._-]+\.apk)$/);
+  if (req.method === 'GET' && dlMatch) {
+    const filePath = path.join(DOWNLOADS_DIR, path.basename(dlMatch[1]));
+    if (!fs.existsSync(filePath)) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'APK file not found' }));
+    }
+    const stat = fs.statSync(filePath);
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Length': stat.size,
+      'Content-Disposition': 'attachment; filename="' + path.basename(dlMatch[1]) + '"',
+      'Cache-Control': 'no-store'
+    });
+    return fs.createReadStream(filePath).pipe(res);
+  }
+
+  // Auth pages & session endpoints (public)
+  if (req.method === 'GET' && urlPath === '/login') {
+    if (isAuthenticated(req)) {
+      res.writeHead(302, { Location: '/' });
+      return res.end();
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(LOGIN_HTML);
+  }
+  if (req.method === 'POST' && urlPath === '/api/login') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      try {
+        const creds = JSON.parse(body || '{}');
+        if (safeEq(String(creds.username || '').trim(), ADMIN_USER) && safeEq(creds.password || '', ADMIN_PASS)) {
+          const token = createSession();
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Set-Cookie': SESSION_COOKIE + '=' + encodeURIComponent(token) + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + Math.floor(SESSION_TTL_MS / 1000)
+          });
+          return res.end(JSON.stringify({ ok: true }));
+        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid username or password' }));
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Invalid request' }));
+      }
+    });
+    return;
+  }
+  if (req.method === 'POST' && urlPath === '/api/logout') {
+    const token = getValidSessionToken(req);
+    if (token) sessions.delete(token);
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Set-Cookie': SESSION_COOKIE + '=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'
+    });
+    return res.end(JSON.stringify({ ok: true }));
+  }
+
+  // Protected admin routes
+  if (!requireAdminAuth(req, res, urlPath)) return;
+
+  if (req.method === 'GET' && urlPath === '/api/app-version') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(loadAppVersion()));
+  }
+  if (req.method === 'GET' && urlPath === '/api/app-version/history') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(loadVersionHistory()));
+  }
+  const vhDelMatch = urlPath.match(/^\/api\/app-version\/history\/(\d+)$/);
+  if (req.method === 'DELETE' && vhDelMatch) {
+    const idx = parseInt(vhDelMatch[1], 10);
+    const updated = deleteVersionHistoryEntry(idx);
+    if (!updated) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'History entry not found' }));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, history: updated }));
+  }
+  if (req.method === 'POST' && urlPath === '/api/app-version') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      try {
+        const saved = saveAppVersion(JSON.parse(body || '{}'));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(saved));
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && urlPath === '/') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(HTML);
+  }
+  if (req.method === 'GET' && urlPath === '/api/clients') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify(loadClients()));
+  }
+  const clientDelMatch = urlPath.match(/^\/api\/clients\/([A-Za-z0-9_-]+)$/);
+  if (req.method === 'DELETE' && clientDelMatch) {
+    const targetId = clientDelMatch[1].toUpperCase();
+    const list = loadClients();
+    const next = list.filter(c => (c.deviceId || '').toUpperCase() !== targetId);
+    if (next.length === list.length) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ error: 'Client not found' }));
+    }
+    fs.writeFileSync(CLIENTS_FILE, JSON.stringify(next, null, 2), 'utf8');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, clients: next }));
+  }
+  if (req.method === 'POST' && urlPath === '/api/generate') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      try {
+        const result = createLicense(JSON.parse(body || '{}'));
+        saveClientRecord(result);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+  res.writeHead(404);
+  res.end('Not found');
+});
+
+server.listen(PORT, HOST, () => {
+  console.log('License Server running at http://' + (HOST === '0.0.0.0' ? '127.0.0.1' : HOST) + ':' + PORT);
+  console.log('Public endpoint: GET /licenses/<DEVICE_ID>.json');
+});

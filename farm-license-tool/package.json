@@ -1,0 +1,12 @@
+{
+  "name": "farm-license-tool",
+  "version": "1.0.0",
+  "description": "Private ECDSA P-256 license code generator for Crab Box Register Offline",
+  "main": "server.js",
+  "scripts": {
+    "keygen": "node keygen.js",
+    "start": "node server.js",
+    "generate": "node cli.js"
+  },
+  "license": "PRIVATE"
+}
