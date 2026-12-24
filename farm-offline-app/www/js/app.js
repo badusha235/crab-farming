@@ -31,12 +31,12 @@
     harvests: [],    // list of harvests
     profits: [],     // profit by batch
     readings: [],    // monitor readings
-    settings: { farm_name: 'Vertical Crab Farm Kochi', box_count: 40, temp_min: 26, temp_max: 32, ph_min: 7.5, ph_max: 8.5 },
+    settings: { farm_name: 'Vertical Crab Farm Kochi', box_count: 40, box_format: '', box_format_mode: 'same_prefix', box_group_size: 50, temp_min: 26, temp_max: 32, ph_min: 7.5, ph_max: 8.5 },
     species: DEFAULT_SPECIES.slice(),
     tab: 'boxes',    // Open on Boxes!
     filter: 'all',   // Box filter: all, growing, molting, empty, harvest, dead
     q: '',           // Box search query
-    iFilter: 'stock',// Inventory filter: stock, moved, all
+    iFilter: 'stock',// Inventory filter: stock, moved
     iSel: {},        // Selected inventory crabs map: id -> bool
     range: 7 * 864e5,// Monitor chart range
     openBoxNo: null,
@@ -211,6 +211,81 @@
     return m;
   }
 
+  function parseBoxFormat(raw) {
+    var s = String(raw || '').trim().slice(0, 10);
+    if (!s) return null;
+    var m = s.match(/^([A-Za-z_-]*?)(\d+)$/);
+    if (!m) return { prefix: s, startNum: 1, pad: 0 };
+    return {
+      prefix: m[1] || '',
+      startNum: Math.max(0, parseInt(m[2], 10) || 1),
+      pad: (m[2].length > 1 && m[2].charAt(0) === '0') ? m[2].length : 0
+    };
+  }
+
+  function advanceBoxPrefix(prefix, step) {
+    if (!prefix || !step) return prefix || String(step + 1);
+    var m = prefix.match(/^(.*?)([A-Za-z]+)$/);
+    if (!m) return prefix + '-' + (step + 1);
+    var head = m[1];
+    var letters = m[2];
+    var isLower = letters === letters.toLowerCase();
+    var upper = letters.toUpperCase();
+    var num = 0;
+    for (var i = 0; i < upper.length; i++) {
+      num = num * 26 + (upper.charCodeAt(i) - 64);
+    }
+    num += step;
+    var out = '';
+    while (num > 0) {
+      var rem = (num - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      num = Math.floor((num - 1) / 26);
+    }
+    if (isLower) out = out.toLowerCase();
+    return head + out;
+  }
+
+  function fmtBoxNo(n, overrideCfg) {
+    var cfg = overrideCfg || S.settings || {};
+    var parsed = parseBoxFormat(cfg.box_format);
+    if (!parsed) return String(n);
+    var idx = (parseInt(n, 10) || 1) - 1;
+    if (idx < 0) idx = 0;
+    if (cfg.box_format_mode === 'per_group' && parsed.prefix) {
+      var g = Math.max(1, parseInt(cfg.box_group_size, 10) || 50);
+      var grpIdx = Math.floor(idx / g);
+      var inGrp = (idx % g) + parsed.startNum;
+      var pfx = advanceBoxPrefix(parsed.prefix, grpIdx);
+      var nGrpStr = parsed.pad ? String(inGrp).padStart(parsed.pad, '0') : String(inGrp);
+      return pfx + nGrpStr;
+    }
+    var val = parsed.startNum + idx;
+    var nStr = parsed.pad ? String(val).padStart(parsed.pad, '0') : String(val);
+    return parsed.prefix + nStr;
+  }
+
+  function parseBoxInput(raw) {
+    var s = String(raw || '').trim();
+    if (!s) return NaN;
+    if (/^\d+$/.test(s)) return parseInt(s, 10);
+    var lower = s.toLowerCase();
+    var limit = Math.max(1000, maxBoxNum());
+    for (var n = 1; n <= limit; n++) {
+      if (fmtBoxNo(n).toLowerCase() === lower) return n;
+    }
+    return NaN;
+  }
+
+  function boxRangeStep() {
+    var cfg = S.settings || {};
+    var parsed = parseBoxFormat(cfg.box_format);
+    if (parsed && parsed.prefix && cfg.box_format_mode === 'per_group') {
+      return Math.max(1, Math.min(500, parseInt(cfg.box_group_size, 10) || 50));
+    }
+    return 50;
+  }
+
   function emptyBoxNumbers() {
     var out = [], tot = maxBoxNum();
     for (var n = 1; n <= tot; n++) {
@@ -229,7 +304,7 @@
     Object.keys(S.boxes).forEach(function (k) {
       var b = S.boxes[k];
       if (b && b.batch_no && b.box_no !== excludeBoxNo) {
-        map[b.batch_no.trim().toLowerCase()] = 'Box ' + b.box_no;
+        map[b.batch_no.trim().toLowerCase()] = 'Box ' + fmtBoxNo(b.box_no);
       }
     });
     return map;
@@ -364,7 +439,7 @@
   function renderBoxRangeSelect(total) {
     var sel = $('#box-range');
     if (!sel) return;
-    var RANGE_SIZE = 50;
+    var RANGE_SIZE = boxRangeStep();
     if (total <= RANGE_SIZE) {
       sel.hidden = true;
       S.boxRangeIdx = 0;
@@ -378,7 +453,7 @@
     for (var i = 0; i < rangeCount; i++) {
       var from = i * RANGE_SIZE + 1;
       var to = Math.min(total, (i + 1) * RANGE_SIZE);
-      html += '<option value="' + i + '"' + (i === S.boxRangeIdx ? ' selected' : '') + '>Boxes ' + from + '–' + to + '</option>';
+      html += '<option value="' + i + '"' + (i === S.boxRangeIdx ? ' selected' : '') + '>Boxes ' + fmtBoxNo(from) + '–' + fmtBoxNo(to) + '</option>';
     }
     if (sel.innerHTML !== html) sel.innerHTML = html;
     sel.value = String(S.boxRangeIdx);
@@ -390,27 +465,29 @@
     renderBoxesChips();
 
     var host = $('#grid'); host.textContent = '';
-    var total = maxBoxNum(), shown = 0, q = (S.q || '').trim();
+    var total = maxBoxNum(), shown = 0, q = (S.q || '').trim().toLowerCase();
+    var step = boxRangeStep();
     renderBoxRangeSelect(total);
 
     var startN = 1, endN = total;
-    if (!q && total > 50) {
+    if (!q && total > step) {
       var rIdx = S.boxRangeIdx || 0;
-      startN = rIdx * 50 + 1;
-      endN = Math.min(total, (rIdx + 1) * 50);
+      startN = rIdx * step + 1;
+      endN = Math.min(total, (rIdx + 1) * step);
     }
 
     for (var n = startN; n <= endN; n++) {
       var rec = S.boxes[n];
       var stKey = rec ? rec.status : 'empty';
+      var lbl = fmtBoxNo(n);
       if (S.filter !== 'all' && stKey !== S.filter) continue;
-      if (q && String(n).indexOf(q) === -1) continue;
+      if (q && lbl.toLowerCase().indexOf(q) === -1 && String(n).indexOf(q) === -1) continue;
       shown++;
 
       var tile = document.createElement('button');
       tile.type = 'button';
       var topRow = document.createElement('div'); topRow.className = 'top-row';
-      var nn = document.createElement('span'); nn.className = 'n'; nn.textContent = n;
+      var nn = document.createElement('span'); nn.className = 'n'; nn.textContent = lbl;
       var st = document.createElement('span'); st.className = 'st';
       var meta = document.createElement('div'); meta.className = 'meta';
 
@@ -425,12 +502,12 @@
         bWeight.textContent = fmtKg(d.cur);
         meta.appendChild(bWeight);
         meta.appendChild(document.createTextNode(' kg · ' + (rec.status === 'harvest' && rec.size ? rec.size : d.age + ' d')));
-        tile.setAttribute('aria-label', 'Box ' + n + ', ' + info.label + ', ' + fmtKg(d.cur) + ' kg');
+        tile.setAttribute('aria-label', 'Box ' + lbl + ', ' + info.label + ', ' + fmtKg(d.cur) + ' kg');
       } else {
         tile.className = 'tile empty';
         st.textContent = 'Empty';
         meta.textContent = 'Tap to stock';
-        tile.setAttribute('aria-label', 'Box ' + n + ', empty');
+        tile.setAttribute('aria-label', 'Box ' + lbl + ', empty');
       }
 
       topRow.appendChild(nn);
@@ -533,7 +610,7 @@
     d.weights = d.weights || [];
     d.moults = d.moults || [];
 
-    $('#sheet-title').textContent = 'Box ' + num;
+    $('#sheet-title').textContent = 'Box ' + fmtBoxNo(num);
     $('#sheet-sub').textContent = rec
       ? 'Last updated: ' + (rec.updated_at ? fmtDate(rec.updated_at) : today())
       : 'Empty. Record the crab you are stocking.';
@@ -721,7 +798,7 @@
       S.boxes[d.box_no] = saved;
       closeBoxSheet();
       renderAll();
-      toast('Box ' + d.box_no + ' saved');
+      toast('Box ' + fmtBoxNo(d.box_no) + ' saved');
     } catch (err) {
       toast('Could not save box: ' + err.message);
     } finally {
@@ -750,7 +827,7 @@
       delete S.boxes[num];
       closeBoxSheet();
       renderAll();
-      toast('Box ' + num + ' is now empty');
+      toast('Box ' + fmtBoxNo(num) + ' is now empty');
     } catch (err) {
       toast('Could not delete box: ' + err.message);
     }
@@ -761,10 +838,12 @@
     var rec = S.boxes[S.openBoxNo];
     if (!rec) return;
     var free = emptyBoxNumbers();
-    $('#bm-title').textContent = 'Move Box ' + rec.box_no + ' to another box';
+    $('#bm-title').textContent = 'Move Box ' + fmtBoxNo(rec.box_no) + ' to another box';
     $('#bm-sub').textContent = (rec.batch_no ? rec.batch_no + ' moves' : 'The crab moves') +
       ' with its cost, weights, moults and notes. Old box becomes empty.';
-    $('#bm-n').value = free.length ? free[0] : '';
+    var hasFmt = !!parseBoxFormat((S.settings || {}).box_format);
+    $('#bm-n').type = hasFmt ? 'text' : 'number';
+    $('#bm-n').value = free.length ? fmtBoxNo(free[0]) : '';
     $('#bm-calc').textContent = free.length + ' empty ' + (free.length === 1 ? 'box' : 'boxes') + ' available';
     $('#bmove-modal').hidden = false;
     $('#bm-n').focus();
@@ -772,16 +851,16 @@
 
   async function saveBoxMove() {
     var from = S.openBoxNo;
-    var target = parseInt($('#bm-n').value, 10);
+    var target = parseBoxInput($('#bm-n').value);
     if (!target || target < 1 || target > 1000) {
-      toast('Enter a box number between 1 and 1000.');
+      toast('Enter a valid box number (1 to 1000' + (parseBoxFormat((S.settings || {}).box_format) ? ' or custom box label' : '') + ').');
       $('#bm-n').focus(); return;
     }
     if (target === from) {
       toast('Target box must be different from current box.'); return;
     }
     if (S.boxes[target]) {
-      toast('Box ' + target + ' is already occupied. Pick an empty box.');
+      toast('Box ' + fmtBoxNo(target) + ' is already occupied. Pick an empty box.');
       $('#bm-n').focus(); return;
     }
 
@@ -792,7 +871,7 @@
       $('#bmove-modal').hidden = true;
       closeBoxSheet();
       renderAll();
-      toast('Crab moved from Box ' + from + ' to Box ' + target + '. Box ' + from + ' is now empty.');
+      toast('Crab moved from Box ' + fmtBoxNo(from) + ' to Box ' + fmtBoxNo(target) + '. Box ' + fmtBoxNo(from) + ' is now empty.');
     } catch (err) {
       toast('Could not move crab: ' + err.message);
     }
@@ -887,7 +966,7 @@
     var moved = list.length - stock.length;
     var gSum = 0, costSum = 0, costCount = 0;
 
-    stock.forEach(function (c) {
+    list.forEach(function (c) {
       gSum += (c.weight_g || 0);
       if (typeof c.price === 'number') {
         costSum += c.price;
@@ -896,11 +975,12 @@
     });
 
     var n = stock.length;
+    var totalCount = list.length;
     strip('#i-stats', [
-      ['Crabs in stock', n, ''],
-      ['Total weight', n ? (gSum / 1000).toFixed(2) : '–', n ? 'kg' : ''],
-      ['Avg weight', n ? fmtKg(gSum / n) : '–', n ? 'kg' : ''],
-      ['Stock cost', costCount ? fmtMoney(costSum) : '–', ''],
+      ['Total crabs received', totalCount, ''],
+      ['Total weight received', totalCount ? (gSum / 1000).toFixed(2) : '–', totalCount ? 'kg' : ''],
+      ['Avg weight', totalCount ? fmtKg(gSum / totalCount) : '–', totalCount ? 'kg' : ''],
+      ['Total cost', costCount ? fmtMoney(costSum) : '–', ''],
       ['Empty boxes', emptyBoxNumbers().length, '']
     ]);
 
@@ -908,12 +988,12 @@
     if (iMob) {
       iMob.innerHTML =
         '<div class="msc-grid">' +
-          '<div class="msc-m"><span class="mv">' + n + '</span><span class="mk">Crabs in stock</span></div>' +
-          '<div class="msc-m"><span class="mv">' + (n ? (gSum / 1000).toFixed(2) + '<small> kg</small>' : '–') + '</span><span class="mk">Total weight</span></div>' +
-          '<div class="msc-m"><span class="mv">' + (n ? fmtKg(gSum / n) + '<small> kg</small>' : '–') + '</span><span class="mk">Avg weight</span></div>' +
+          '<div class="msc-m"><span class="mv">' + totalCount + '</span><span class="mk">Total crabs received</span></div>' +
+          '<div class="msc-m"><span class="mv">' + (totalCount ? (gSum / 1000).toFixed(2) + '<small> kg</small>' : '–') + '</span><span class="mk">Total weight received</span></div>' +
+          '<div class="msc-m"><span class="mv">' + (totalCount ? fmtKg(gSum / totalCount) + '<small> kg</small>' : '–') + '</span><span class="mk">Avg weight</span></div>' +
         '</div>' +
         '<div class="msc-foot">' +
-          '<span>Stock cost <strong>' + (costCount ? fmtMoney(costSum) : '–') + '</strong></span>' +
+          '<span>Total cost <strong>' + (costCount ? fmtMoney(costSum) : '–') + '</strong></span>' +
           '<span>Empty boxes <strong>' + emptyBoxNumbers().length + '</strong></span>' +
         '</div>';
     }
@@ -923,11 +1003,11 @@
     }
 
     // Chips
+    if (S.iFilter !== 'stock' && S.iFilter !== 'moved') S.iFilter = 'stock';
     var chipsHost = $('#i-chips'); chipsHost.textContent = '';
     [
       ['stock', 'In stock', n],
-      ['moved', 'Moved', moved],
-      ['all', 'All', list.length]
+      ['moved', 'Moved', moved]
     ].forEach(function (d) {
       var btn = document.createElement('button');
       btn.type = 'button'; btn.className = 'chip';
@@ -1203,7 +1283,7 @@
       tr.appendChild(tdSex);
 
       tr.appendChild(td(fmtDate(c.date || c.moved_date)));
-      tr.appendChild(td(c.status === 'stock' ? 'In stock' : '→ Box ' + c.moved_to_box));
+      tr.appendChild(td(c.status === 'stock' ? 'In stock' : '→ Box ' + fmtBoxNo(c.moved_to_box)));
 
       // Action column (Delete crab)
       var tdAct = document.createElement('td');
@@ -1598,6 +1678,7 @@
     var freeBoxes = emptyBoxNumbers();
 
     var host = $('#mv-rows'); host.textContent = '';
+    var hasCustomFmt = !!parseBoxFormat((S.settings || {}).box_format);
     selCrabs.forEach(function (c, i) {
       var tr = document.createElement('tr');
       var td1 = document.createElement('td'); td1.textContent = c.batch_no; tr.appendChild(td1);
@@ -1605,8 +1686,13 @@
 
       var td3 = document.createElement('td');
       var inp = document.createElement('input');
-      inp.type = 'number'; inp.inputMode = 'numeric'; inp.min = '1'; inp.max = '1000'; inp.step = '1';
-      inp.value = freeBoxes[i] || '';
+      if (hasCustomFmt) {
+        inp.type = 'text';
+        inp.autocomplete = 'off';
+      } else {
+        inp.type = 'number'; inp.inputMode = 'numeric'; inp.min = '1'; inp.max = '1000'; inp.step = '1';
+      }
+      inp.value = freeBoxes[i] ? fmtBoxNo(freeBoxes[i]) : '';
       inp.style.minWidth = '75px';
       inp.setAttribute('aria-label', 'Box number for ' + c.batch_no);
       td3.appendChild(inp);
@@ -1634,17 +1720,17 @@
     for (var i = 0; i < MV.list.length; i++) {
       var c = MV.list[i];
       var inp = MV.inputs[c.id];
-      var bNo = parseInt(inp.value, 10);
+      var bNo = parseBoxInput(inp.value);
       if (isNaN(bNo) || bNo < 1 || bNo > 1000) {
-        toast('Box number for ' + c.batch_no + ' must be 1 to 1000.');
+        toast('Enter a valid box number (1–1000) for ' + c.batch_no + '.');
         inp.focus(); return;
       }
       if (S.boxes[bNo]) {
-        toast('Box ' + bNo + ' is already occupied. Pick an empty box.');
+        toast('Box ' + fmtBoxNo(bNo) + ' is already occupied. Pick an empty box.');
         inp.focus(); return;
       }
       if (seenBoxes[bNo]) {
-        toast('Box ' + bNo + ' is assigned more than once.');
+        toast('Box ' + fmtBoxNo(bNo) + ' is assigned more than once.');
         inp.focus(); return;
       }
       seenBoxes[bNo] = 1;
@@ -1928,7 +2014,7 @@
       if (boxNums.length) {
         var boxPill = document.createElement('span');
         boxPill.className = 'h-pill h-pill-box';
-        boxPill.textContent = boxNums.join(', ');
+        boxPill.textContent = boxNums.map(function (bn) { return fmtBoxNo(bn); }).join(', ');
         tdBoxes.appendChild(boxPill);
       } else {
         tdBoxes.textContent = '–';
@@ -2076,7 +2162,7 @@
       var tr = document.createElement('tr');
       tr.appendChild(td(r.batch_no));
       tr.appendChild(td(fmtDate(r.harvest_date)));
-      tr.appendChild(td(String(r.box_no)));
+      tr.appendChild(td(fmtBoxNo(r.box_no)));
       tr.appendChild(td(fmtKg(r.final_weight_g), 'r'));
       tr.appendChild(td(r.buying_price !== null ? fmtMoney(r.buying_price) : '–', 'r'));
       tr.appendChild(td(r.selling_price !== null ? fmtMoney(r.selling_price) : '–', 'r'));
@@ -2214,7 +2300,7 @@
       }
       items.forEach(function (it) {
         var c = document.createElement('div'); c.className = 'pk static';
-        var a = document.createElement('b'); a.textContent = 'Box ' + it.box_no;
+        var a = document.createElement('b'); a.textContent = 'Box ' + fmtBoxNo(it.box_no);
         var s = document.createElement('span'); s.textContent = (it.size || '') + ' · ' + fmtKg(it.final_weight_g) + ' kg';
         c.appendChild(a); c.appendChild(s); host.appendChild(c);
       });
@@ -2235,7 +2321,7 @@
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 
       var title = document.createElement('b');
-      title.textContent = (on ? '✓ ' : '') + 'Box ' + b.box_no;
+      title.textContent = (on ? '✓ ' : '') + 'Box ' + fmtBoxNo(b.box_no);
       var sub = document.createElement('span');
       sub.textContent = (b.size || 'No size') + ' · ' + fmtKg(deriveBox(b).cur) + ' kg';
 
@@ -3702,8 +3788,53 @@
     }
   }
 
+  var draftBoxFormatMode = 'same_prefix';
+
+  function refreshBoxFormatPreview() {
+    var cnt = Math.max(1, Math.min(1000, parseInt($('#s-count') && $('#s-count').value, 10) || (S.settings.box_count || 40)));
+    var fmtRaw = $('#s-box-format') ? $('#s-box-format').value : '';
+    var gSize = Math.max(1, Math.min(500, parseInt($('#s-box-group-size') && $('#s-box-group-size').value, 10) || 50));
+    var parsed = parseBoxFormat(fmtRaw);
+    var hasFmt = !!parsed;
+    var hasPrefix = !!(parsed && parsed.prefix);
+
+    if ($('#s-box-style-wrap')) $('#s-box-style-wrap').hidden = !hasFmt;
+    if ($('#s-box-group-wrap')) $('#s-box-group-wrap').hidden = !(hasPrefix && draftBoxFormatMode === 'per_group');
+    if ($('#s-fmt-same')) $('#s-fmt-same').setAttribute('aria-pressed', draftBoxFormatMode === 'same_prefix' ? 'true' : 'false');
+    if ($('#s-fmt-group')) $('#s-fmt-group').setAttribute('aria-pressed', draftBoxFormatMode === 'per_group' ? 'true' : 'false');
+
+    var sameCfg = { box_format: fmtRaw, box_format_mode: 'same_prefix', box_group_size: gSize };
+    var grpCfg = { box_format: fmtRaw, box_format_mode: 'per_group', box_group_size: gSize };
+    var curCfg = { box_format: fmtRaw, box_format_mode: draftBoxFormatMode, box_group_size: gSize };
+
+    if ($('#s-fmt-same-sub')) {
+      $('#s-fmt-same-sub').textContent = fmtBoxNo(1, sameCfg) + ', ' + fmtBoxNo(2, sameCfg) + ' … ' + fmtBoxNo(cnt, sameCfg);
+    }
+    if ($('#s-fmt-group-sub')) {
+      var gEnd = Math.min(gSize, cnt);
+      $('#s-fmt-group-sub').textContent = fmtBoxNo(1, grpCfg) + '–' + fmtBoxNo(gEnd, grpCfg) +
+        (cnt > gSize ? ', ' + fmtBoxNo(gSize + 1, grpCfg) + '…' : '');
+    }
+
+    var samples = [1, 2, 3];
+    if (cnt > gSize) samples.push(gSize, gSize + 1);
+    if (cnt > 10) samples.push(cnt);
+    var seen = {}, out = [];
+    samples.forEach(function (n) {
+      if (n <= cnt && !seen[n]) {
+        seen[n] = true;
+        out.push(fmtBoxNo(n, curCfg));
+      }
+    });
+    if ($('#s-box-preview')) $('#s-box-preview').textContent = out.join(', ');
+  }
+
   function openSettingsModal() {
     $('#s-count').value = S.settings.box_count || 40;
+    draftBoxFormatMode = S.settings.box_format_mode === 'per_group' ? 'per_group' : 'same_prefix';
+    if ($('#s-box-format')) $('#s-box-format').value = S.settings.box_format || '';
+    if ($('#s-box-group-size')) $('#s-box-group-size').value = S.settings.box_group_size || 50;
+    refreshBoxFormatPreview();
     S.draftLogoUrl = S.settings.logo_url || '';
     syncSettingsLogoPreview(S.draftLogoUrl);
     if ($('#s-logo-file')) $('#s-logo-file').value = '';
@@ -3728,6 +3859,10 @@
       $('#s-count').focus(); return;
     }
 
+    var boxFmt = $('#s-box-format') ? $('#s-box-format').value.trim().slice(0, 10) : '';
+    var grpSize = parseInt($('#s-box-group-size') && $('#s-box-group-size').value, 10);
+    if (isNaN(grpSize) || grpSize < 1 || grpSize > 500) grpSize = 50;
+
     if ($('#s-server-url')) {
       window.CrabApi.setServerUrl($('#s-server-url').value);
     }
@@ -3738,12 +3873,16 @@
         farm_name: '',
         logo_url: S.draftLogoUrl || '',
         box_count: count,
+        box_format: boxFmt,
+        box_format_mode: draftBoxFormatMode,
+        box_group_size: grpSize,
         temp_min: S.settings.temp_min !== undefined ? S.settings.temp_min : 26,
         temp_max: S.settings.temp_max !== undefined ? S.settings.temp_max : 32,
         ph_min: S.settings.ph_min !== undefined ? S.settings.ph_min : 7.5,
         ph_max: S.settings.ph_max !== undefined ? S.settings.ph_max : 8.5
       });
       S.settings = updated;
+      S.boxRangeIdx = 0;
       $('#settings').hidden = true;
       renderAll();
       toast('Settings saved');
@@ -3778,6 +3917,12 @@
   function route() {
     var h = location.hash.replace('#', '');
     S.tab = (TABS.indexOf(h) >= 0) ? h : 'boxes'; // Defaults to Boxes!
+
+    if (S.tab !== 'boxes') {
+      S.q = '';
+      S.filter = 'all';
+      if ($('#search')) $('#search').value = '';
+    }
 
     TABS.forEach(function (t) {
       var view = $('#view-' + t);
@@ -3866,6 +4011,21 @@
     $('#btn-settings').addEventListener('click', openSettingsModal);
     $('#s-cancel').addEventListener('click', function () { $('#settings').hidden = true; });
     $('#s-save').addEventListener('click', saveSettings);
+    if ($('#s-count')) $('#s-count').addEventListener('input', refreshBoxFormatPreview);
+    if ($('#s-box-format')) $('#s-box-format').addEventListener('input', refreshBoxFormatPreview);
+    if ($('#s-box-group-size')) $('#s-box-group-size').addEventListener('input', refreshBoxFormatPreview);
+    if ($('#s-fmt-same')) {
+      $('#s-fmt-same').addEventListener('click', function () {
+        draftBoxFormatMode = 'same_prefix';
+        refreshBoxFormatPreview();
+      });
+    }
+    if ($('#s-fmt-group')) {
+      $('#s-fmt-group').addEventListener('click', function () {
+        draftBoxFormatMode = 'per_group';
+        refreshBoxFormatPreview();
+      });
+    }
     if ($('#s-logo-pick')) {
       $('#s-logo-pick').addEventListener('click', function () { $('#s-logo-file').click(); });
     }
@@ -4466,13 +4626,9 @@
 
     if (status && (status.expired || status.clockTampered || status.blocked)) {
       if (titleEl) titleEl.textContent = status.blocked ? 'Subscription Blocked' : 'Subscription Expired';
-      if (msgEl) msgEl.textContent = status.clockTampered
-        ? 'Device date was set backwards. Subscription expired, contact me.'
-        : 'Subscription expired, contact me.';
+      if (msgEl) msgEl.textContent = 'Please contact admin.';
       if ($('#btn-lic-activate')) $('#btn-lic-activate').textContent = 'Enter new license';
-      if (metaEl && status.payload) {
-        metaEl.textContent = 'Client: ' + (status.payload.c || '–') + ' · Expired: ' + fmtDate((status.payload.e || '').slice(0, 10));
-      }
+      if (metaEl) metaEl.textContent = 'Your saved farm data is safe on this device.';
     } else {
       if (titleEl) titleEl.textContent = 'Activate License';
       if (msgEl) msgEl.textContent = (status && status.reason) ? status.reason : 'Send your Device ID to receive your monthly activation code.';

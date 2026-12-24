@@ -1393,7 +1393,11 @@ const HTML = `<!doctype html>
           toast('Error: ' + (data.error || 'Request failed'), 'err');
           return false;
         }
-        showResult(data);
+        if (blocked) {
+          closeGenerateModal();
+        } else {
+          showResult(data);
+        }
         toast(blocked ? 'Device blocked: ' + data.payload.d : 'License generated for ' + data.payload.c, 'ok');
         loadClients();
         return true;
@@ -1858,7 +1862,7 @@ const HTML = `<!doctype html>
         return '<tr>' +
           '<td><strong>' + esc(m.authorName || m.deviceId) + '</strong><br><span class="mono" style="font-size:11px;color:var(--muted)">' + esc(m.deviceId) + '</span></td>' +
           '<td><span class="pill info">' + esc(m.topic || 'General') + '</span></td>' +
-          '<td style="max-width:340px;white-space:normal">' + esc(m.text) + '</td>' +
+          '<td><div style="max-width:340px;white-space:normal;overflow-wrap:anywhere;word-break:break-word">' + esc(m.text) + '</div></td>' +
           '<td>' + esc(formatExpiry(m.createdAt)) + '</td>' +
           '<td><button class="btn danger sm" onclick="deleteChatMsg(' + Number(m.id) + ')">Delete</button></td>' +
         '</tr>';

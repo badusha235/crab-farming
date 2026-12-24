@@ -14,8 +14,8 @@
   var LICENSE_CODE_KEY = 'crab_offline_license_code_v1';
   var LAST_SEEN_KEY = 'crab_offline_last_seen_ms_v1';
   var REVOKED_AT_KEY = 'crab_offline_revoked_at_ms_v1';
-  var APP_VERSION_CODE = 5;
-  var APP_VERSION_NAME = '1.5';
+  var APP_VERSION_CODE = 6;
+  var APP_VERSION_NAME = '1.5.1';
   // Production license & update server URL
   var LICENSE_SERVER_BASE = 'https://license.bmaker.in';
 
@@ -137,7 +137,7 @@
         if (blockIssuedMs > prevRevoked) {
           localStorage.setItem(REVOKED_AT_KEY, String(blockIssuedMs));
         }
-        return { valid: false, blocked: true, payload: payload, reason: 'Subscription blocked or revoked. Contact administrator.' };
+        return { valid: false, blocked: true, payload: payload, reason: 'Subscription blocked or revoked. Contact admin.' };
       }
 
       var revokedAtMs = parseInt(localStorage.getItem(REVOKED_AT_KEY) || '0', 10) || 0;
@@ -158,7 +158,7 @@
 
       var expMs = Date.parse(payload.e);
       if (!isFinite(expMs) || nowMs > expMs) {
-        return { valid: false, expired: true, payload: payload, reason: 'Subscription expired, contact me.' };
+        return { valid: false, expired: true, payload: payload, reason: 'Subscription expired, contact admin.' };
       }
 
       return { valid: true, payload: payload };
@@ -232,7 +232,7 @@
         } else {
           localStorage.setItem(REVOKED_AT_KEY, String(Date.now()));
         }
-        return { valid: false, blocked: true, reason: 'Subscription blocked. Please complete payment and contact me.' };
+        return { valid: false, blocked: true, reason: 'Subscription blocked. Please complete payment and contact admin.' };
       }
       if (data && data.code) {
         var res = await verifyCodeString(data.code);

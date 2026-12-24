@@ -815,7 +815,7 @@
     <p class="muted" id="bm-sub" style="margin:0;font-size:14px"></p>
     <div class="field">
       <label class="lbl" for="bm-n">New box no.</label>
-      <input id="bm-n" type="number" inputmode="numeric" min="1" max="1000" step="1">
+      <input id="bm-n" type="text" autocomplete="off" placeholder="e.g. 12 or A12">
     </div>
     <p class="calc" id="bm-calc"></p>
     <div class="actions">
@@ -942,6 +942,31 @@
       <input id="s-count" type="number" inputmode="numeric" min="1" max="1000" step="1">
     </div>
     <p class="muted" style="margin:0;font-size:13px">Boxes are numbered 1 to N (up to 1000). Any occupied box stays visible.</p>
+
+    <div class="box-fmt-card">
+      <div class="field">
+        <label class="lbl" for="s-box-format">Box naming format <small>(optional)</small></label>
+        <input id="s-box-format" type="text" maxlength="10" autocomplete="off" placeholder="e.g. A1, Z1, B01 or blank for 1, 2, 3">
+      </div>
+      <div id="s-box-style-wrap" hidden>
+        <span class="lbl" style="display:block;margin-bottom:6px">Numbering style</span>
+        <div class="box-fmt-grid" role="group" aria-label="Box numbering style">
+          <button type="button" class="box-fmt-opt" id="s-fmt-same" data-fmt-mode="same_prefix" aria-pressed="true">
+            <strong>Option A · Same prefix</strong>
+            <small id="s-fmt-same-sub">A1, A2, A3 …</small>
+          </button>
+          <button type="button" class="box-fmt-opt" id="s-fmt-group" data-fmt-mode="per_group" aria-pressed="false">
+            <strong>Option B · Next letter / group</strong>
+            <small id="s-fmt-group-sub">A1–A50, B1–B50 …</small>
+          </button>
+        </div>
+        <div id="s-box-group-wrap" class="box-fmt-group-row" hidden>
+          <label class="lbl" for="s-box-group-size" style="margin:0">Boxes per letter</label>
+          <input id="s-box-group-size" type="number" inputmode="numeric" min="1" max="500" step="1" value="50">
+        </div>
+      </div>
+      <div class="box-fmt-preview">Preview: <strong id="s-box-preview">1, 2, 3 … 40</strong></div>
+    </div>
     
     <h3>Appearance</h3>
     <div class="control-chips" id="settings-theme-chips" role="group" aria-label="Theme mode">
