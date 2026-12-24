@@ -624,15 +624,22 @@
       </div>
     </div>
     <div class="field" id="size-field" hidden>
-      <label class="lbl" for="f-size">Current crab size <small>(required for Harvest)</small></label>
-      <select id="f-size">
+      <label class="lbl" for="f-size-btn">Current crab size <small>(required for Harvest)</small></label>
+      <select id="f-size" hidden>
         <option value="">Select size</option>
-        <option>Large</option>
-        <option>Medium</option>
-        <option>Small</option>
-        <option>Soft shell</option>
-        <option>Other</option>
+        <option value="Local / Small (GL)">Local / Small (GL)</option>
+        <option value="Medium (M)">Medium (M)</option>
+        <option value="Big / Large (L)">Big / Large (L)</option>
+        <option value="Extra Large (XL)">Extra Large (XL)</option>
+        <option value="Jumbo / XXL">Jumbo / XXL</option>
       </select>
+      <div class="size-dd" id="f-size-dd">
+        <button type="button" class="size-dd-btn" id="f-size-btn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="size-dd-val">Select size</span>
+          <span class="size-dd-chev" aria-hidden="true">▾</span>
+        </button>
+        <div class="size-dd-menu" id="f-size-menu" role="listbox" hidden></div>
+      </div>
     </div>
 
     <h3>At stocking</h3>
@@ -835,15 +842,22 @@
         <input id="h-date" type="date">
       </div>
       <div class="field">
-        <label class="lbl" for="h-grade">Crab size</label>
-        <select id="h-grade">
+        <label class="lbl" for="h-grade-btn">Crab size</label>
+        <select id="h-grade" hidden>
           <option value="">Select size</option>
-          <option>Large</option>
-          <option>Medium</option>
-          <option>Small</option>
-          <option>Soft shell</option>
-          <option>Other</option>
+          <option value="Local / Small (GL)">Local / Small (GL)</option>
+          <option value="Medium (M)">Medium (M)</option>
+          <option value="Big / Large (L)">Big / Large (L)</option>
+          <option value="Extra Large (XL)">Extra Large (XL)</option>
+          <option value="Jumbo / XXL">Jumbo / XXL</option>
         </select>
+        <div class="size-dd" id="h-grade-dd">
+          <button type="button" class="size-dd-btn" id="h-grade-btn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="size-dd-val">Select size</span>
+            <span class="size-dd-chev" aria-hidden="true">▾</span>
+          </button>
+          <div class="size-dd-menu" id="h-grade-menu" role="listbox" hidden></div>
+        </div>
       </div>
       <div class="field full">
         <div class="pick-head">

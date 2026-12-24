@@ -281,6 +281,9 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 7` (`versionName: "1.5.2"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).
+- **2026-12-24**: Upgraded **all** remaining `<select>` dropdowns in `farm-offline-app/` (`#box-range`, `#info-chat-topic`, `#f-species`, `#rc-species`, `#cr-species`, and table `Rows:` page-size selects, in addition to `#f-size` & `#h-grade`) to the unified custom `.size-dd` dropdown UI (`syncCustomSelect()` in `app.js`, with auto-flip upward opening and dark mode support).
+- **2026-12-24**: Updated crab size dropdowns (`#f-size` & `#h-grade` in `farm-offline-app/www/index.html` and `app.js`) to the 5 market grades (**Local / Small (GL)** `200 g – 350 g`, **Medium (M)** `350 g – 500 g`, **Big / Large (L)** `500 g – 750 g`, **Extra Large (XL)** `750 g – 1 kg`, **Jumbo / XXL** `1 kg – 2+ kg`), with automatic size suggestion from weight on Harvest status and legacy-value fallback for older records.
 - **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 6` (`versionName: "1.5.1"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).
 - **2026-12-24**: Updated `gen()` in `farm-license-tool/server.js` so blocking a device skips the generated-code popup (`showResult(data)`) and just closes the modal, refreshes the client list, and shows a toast; generated-code popup now only opens for license generation and **Set Expiry**.
 - **2026-12-24**: Simplified the subtitle (`#lic-msg` in `farm-offline-app/www/js/app.js`) under **Subscription Blocked** and **Subscription Expired** headings to show only **`Please contact admin.`**.
