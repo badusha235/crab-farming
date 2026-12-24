@@ -64,12 +64,27 @@ function loadAppVersion() {
   return { versionCode: 1, versionName: '1.0', apkUrl: DEFAULT_APK_URL, notes: '', forceUpdate: false };
 }
 
+function sanitizeNotesHtml(input) {
+  const allowed = new Set(['b', 'strong', 'i', 'em', 'u', 'br', 'p', 'div', 'ul', 'ol', 'li', 'h3', 'h4', 'span']);
+  let s = String(input || '').trim();
+  // Remove script/style blocks completely
+  s = s.replace(/<\s*(script|style|iframe|object|embed)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+  // Keep only allowlisted tags with NO attributes
+  s = s.replace(/<\s*(\/?)\s*([a-z0-9]+)(?:\s[^>]*)?(\/?)\s*>/gi, function (match, slash, tag, selfClose) {
+    const t = tag.toLowerCase();
+    if (!allowed.has(t)) return '';
+    if (t === 'br') return '<br>';
+    return '<' + (slash ? '/' : '') + t + '>';
+  });
+  return s.trim();
+}
+
 function saveAppVersion(v) {
   const rec = {
     versionCode: Math.max(1, parseInt(v.versionCode, 10) || 1),
     versionName: String(v.versionName || '1.0').trim(),
     apkUrl: String(v.apkUrl || DEFAULT_APK_URL).trim() || DEFAULT_APK_URL,
-    notes: String(v.notes || '').trim(),
+    notes: sanitizeNotesHtml(v.notes),
     forceUpdate: !!v.forceUpdate,
     updatedAt: new Date().toISOString()
   };
@@ -541,6 +556,26 @@ const HTML = `<!doctype html>
     .apk-meta { font-size: 12px; color: var(--muted); margin-top: 6px; }
     .apk-prog-wrap { height: 7px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-top: 10px; }
     .apk-prog-bar { height: 100%; width: 0%; background: var(--primary); transition: width .12s linear; }
+    .rte-wrap { border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; background: #fff; }
+    .rte-wrap:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(2,132,199,.15); }
+    .rte-bar {
+      display: flex; gap: 4px; flex-wrap: wrap; padding: 6px 8px;
+      background: var(--surface-alt); border-bottom: 1px solid var(--border);
+    }
+    .rte-btn {
+      background: #fff; border: 1px solid var(--border); color: var(--text);
+      min-width: 30px; height: 28px; padding: 0 8px; border-radius: 7px;
+      font-size: 12.5px; font-weight: 700; cursor: pointer;
+    }
+    .rte-btn:hover { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+    .rte-editor {
+      min-height: 110px; max-height: 240px; overflow-y: auto; padding: 10px 12px;
+      font-size: 13.5px; line-height: 1.5; outline: none; color: var(--text);
+    }
+    .rte-editor:empty::before { content: attr(data-placeholder); color: #94a3b8; pointer-events: none; }
+    .rte-editor ul, .rte-editor ol, .rich-notes ul, .rich-notes ol { margin: 6px 0; padding-left: 20px; }
+    .rte-editor h3, .rte-editor h4, .rich-notes h3, .rich-notes h4 { margin: 6px 0 4px; font-size: 14px; font-weight: 800; }
+    .rte-editor p, .rich-notes p { margin: 4px 0; }
     button.btn:disabled { opacity: .45; cursor: not-allowed; }
 
     /* Toast */
@@ -771,8 +806,20 @@ const HTML = `<!doctype html>
                 <div class="hint">Defaults to <code>https://license.bmaker.in/downloads/app.apk</code>.</div>
               </div>
               <div class="field">
-                <label for="uv-notes">Release Notes</label>
-                <input id="uv-notes" type="text" placeholder="e.g. Bug fixes and performance improvements">
+                <label>Release Notes</label>
+                <div class="rte-wrap">
+                  <div class="rte-bar" role="toolbar" aria-label="Release notes formatting">
+                    <button type="button" class="rte-btn" onmousedown="event.preventDefault()" onclick="rteCmd('bold')" title="Bold"><b>B</b></button>
+                    <button type="button" class="rte-btn" onmousedown="event.preventDefault()" onclick="rteCmd('italic')" title="Italic"><i>I</i></button>
+                    <button type="button" class="rte-btn" onmousedown="event.preventDefault()" onclick="rteCmd('underline')" title="Underline"><u>U</u></button>
+                    <button type="button" class="rte-btn" onmousedown="event.preventDefault()" onclick="rteCmd('insertUnorderedList')" title="Bullet list">• List</button>
+                    <button type="button" class="rte-btn" onmousedown="event.preventDefault()" onclick="rteCmd('insertOrderedList')" title="Numbered list">1. List</button>
+                    <button type="button" class="rte-btn" onmousedown="event.preventDefault()" onclick="rteBlock('h3')" title="Heading">H3</button>
+                    <button type="button" class="rte-btn" onmousedown="event.preventDefault()" onclick="rteCmd('removeFormat')" title="Clear formatting">Clear</button>
+                  </div>
+                  <div id="uv-notes-editor" class="rte-editor" contenteditable="true" data-placeholder="Write release notes with bold, bullets, headings..." oninput="livePreviewNotes()"></div>
+                </div>
+                <div class="hint">Formatting (bold, italic, underline, lists, headings) will appear the same way inside the mobile app update popup.</div>
               </div>
               <label class="check-row">
                 <input id="uv-force" type="checkbox"> Force update (hide "Later" button)
@@ -793,7 +840,7 @@ const HTML = `<!doctype html>
                 <div class="preview-label">Currently Broadcasted</div>
                 <div class="preview-ver" id="pv-ver">v1.0 (Code 1)</div>
                 <div><span class="pill info" id="pv-force">Optional Update</span></div>
-                <p class="preview-notes" id="pv-notes">No release notes specified.</p>
+                <div class="preview-notes rich-notes" id="pv-notes">No release notes specified.</div>
                 <div class="preview-url" id="pv-url">No APK URL configured</div>
               </div>
             </div>
@@ -1377,6 +1424,57 @@ const HTML = `<!doctype html>
       renderDashboard();
     }
 
+    function sanitizeClientHtml(input) {
+      var tpl = document.createElement('template');
+      tpl.innerHTML = String(input || '');
+      var allowed = { B:1, STRONG:1, I:1, EM:1, U:1, BR:1, P:1, DIV:1, UL:1, OL:1, LI:1, H3:1, H4:1, SPAN:1 };
+      function clean(node) {
+        var kids = Array.prototype.slice.call(node.childNodes);
+        for (var i = 0; i < kids.length; i++) {
+          var ch = kids[i];
+          if (ch.nodeType === 1) {
+            if (!allowed[ch.tagName]) {
+              if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') {
+                node.removeChild(ch);
+              } else {
+                while (ch.firstChild) node.insertBefore(ch.firstChild, ch);
+                node.removeChild(ch);
+              }
+            } else {
+              while (ch.attributes.length > 0) ch.removeAttribute(ch.attributes[0].name);
+              clean(ch);
+            }
+          }
+        }
+      }
+      clean(tpl.content);
+      return tpl.innerHTML.trim();
+    }
+
+    function rteCmd(cmd) {
+      var ed = document.getElementById('uv-notes-editor');
+      if (!ed) return;
+      ed.focus();
+      document.execCommand(cmd, false, null);
+      livePreviewNotes();
+    }
+
+    function rteBlock(tag) {
+      var ed = document.getElementById('uv-notes-editor');
+      if (!ed) return;
+      ed.focus();
+      document.execCommand('formatBlock', false, tag);
+      livePreviewNotes();
+    }
+
+    function livePreviewNotes() {
+      var ed = document.getElementById('uv-notes-editor');
+      var pv = document.getElementById('pv-notes');
+      if (!ed || !pv) return;
+      var html = sanitizeClientHtml(ed.innerHTML);
+      pv.innerHTML = html || 'No release notes specified.';
+    }
+
     function renderVersionPreview(v) {
       var code = v.versionCode || 1;
       var name = v.versionName || '1.0';
@@ -1386,7 +1484,8 @@ const HTML = `<!doctype html>
       var forcePill = document.getElementById('pv-force');
       forcePill.className = 'pill ' + (v.forceUpdate ? 'warn' : 'info');
       forcePill.textContent = v.forceUpdate ? 'Force Update' : 'Optional Update';
-      document.getElementById('pv-notes').textContent = v.notes || 'No release notes specified.';
+      var notesHtml = sanitizeClientHtml(v.notes || '');
+      document.getElementById('pv-notes').innerHTML = notesHtml || 'No release notes specified.';
       document.getElementById('pv-url').textContent = v.apkUrl || 'No APK URL configured';
     }
 
@@ -1496,7 +1595,8 @@ const HTML = `<!doctype html>
         document.getElementById('uv-code').value = v.versionCode || 1;
         document.getElementById('uv-name').value = v.versionName || '1.0';
         document.getElementById('uv-url').value = v.apkUrl || DEFAULT_APK_URL;
-        document.getElementById('uv-notes').value = v.notes || '';
+        var ed = document.getElementById('uv-notes-editor');
+        if (ed) ed.innerHTML = sanitizeClientHtml(v.notes || '');
         document.getElementById('uv-force').checked = !!v.forceUpdate;
         renderVersionPreview(v);
         loadApkInfo();
@@ -1526,7 +1626,7 @@ const HTML = `<!doctype html>
           return '<tr>' +
             '<td><strong>' + esc(v.versionCode) + '</strong>' + (globalIdx === 0 ? ' <span class="pill ok">Current</span>' : '') + '</td>' +
             '<td>v' + esc(v.versionName || '–') + '</td>' +
-            '<td>' + esc(v.notes || '–') + '</td>' +
+            '<td><div class="rich-notes" style="max-width:300px">' + (sanitizeClientHtml(v.notes || '') || '–') + '</div></td>' +
             '<td>' + (v.forceUpdate ? '<span class="pill warn">Force</span>' : '<span class="pill info">Optional</span>') + '</td>' +
             '<td>' + esc((v.updatedAt || '').slice(0, 10)) + '</td>' +
             '<td><button class="btn sm danger" onclick="deleteVersionHistory(' + globalIdx + ')">Delete</button></td>' +
@@ -1583,7 +1683,7 @@ const HTML = `<!doctype html>
             versionCode: document.getElementById('uv-code').value,
             versionName: document.getElementById('uv-name').value,
             apkUrl: document.getElementById('uv-url').value,
-            notes: document.getElementById('uv-notes').value,
+            notes: sanitizeClientHtml((document.getElementById('uv-notes-editor') || {}).innerHTML || ''),
             forceUpdate: document.getElementById('uv-force').checked
           })
         });

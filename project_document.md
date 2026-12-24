@@ -281,6 +281,12 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-24**: Replaced the **Release Notes** input in `farm-license-tool/server.js` with a rich text editor (`B`, *I*, <u>U</u>, bullet list, numbered list, `H3`, `Clear`) with safe HTML allowlist sanitization on both server & mobile (`farm-offline-app/www/js/app.js` + `.upd-notes-rich` in `style.css`), so formatted release notes display identically inside the mobile update popup.
+- **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 4` (`versionName: "1.4"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).
+- **2026-12-24**: Aligned native Android splash badge (`splash_crab.xml`: centered `112dp × 112dp` `#0E4282` rounded square + crab icon on `#0B2545`) with `#app-splash` (`top: calc(50% + ...)` positioning for text & loader) so launch transitions seamlessly from the exact same centered crab badge with zero blank screen and zero jump.
+- **2026-12-24**: Added `res/values-v31/styles.xml` with `android:windowSplashScreenAnimatedIcon="@drawable/splash_transparent"` and `#0B2545` background for Android 12–16 (API 31–37) so the OS hides the static duplicate launcher icon before the animated splash renders.
+- **2026-12-24**: Eliminated double-logo flash on launch in `farm-offline-app/`: switched native pre-WebView splash (`styles.xml`, `splash_crab.xml`, `splash_transparent.xml`) to seamless solid `#0B2545` so tapping the app icon transitions directly into the animated **Option F · Minimal Tide** splash screen.
+- **2026-12-24**: Added **Option F · Minimal Tide** animated launch splash (`#app-splash`) inside `farm-offline-app/` (`www/assets/crab-logo.png`, `www/index.html`, `www/css/style.css`, `www/js/app.js`) with real crab icon, **`Crab Farm`** / **`Register`** wordmark, drifting ocean waves, hairline shimmer loader, and smooth zoom-fade exit.
 - **2026-12-24**: Renamed user-facing display name in `farm-offline-app/` to **`Crab Farm`** (`strings.xml`, `capacitor.config.json`, `www/index.html`, `www/js/app.js`). Internal package ID `com.crabfarm.offline` kept untouched.
 - **2026-12-24**: Hardened **Export Backup** in `farm-offline-app/www/js/app.js` with timestamped filenames (`CrabFarm/crab-farm-backup-YYYY-MM-DD_HHMMSS.json`) and automatic fallback (`DOCUMENTS` → `EXTERNAL` → `DATA`) to prevent Android Scoped Storage / file-collision errors.
 - **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 3` (`versionName: "1.3"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).

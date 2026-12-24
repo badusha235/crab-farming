@@ -2774,6 +2774,165 @@ body.theme-night #h-stats .stat .v {
   }
 }
 
+/* Rich text release notes inside App Update modal */
+.upd-notes-rich {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: inherit;
+  max-height: 40vh;
+  overflow-y: auto;
+  word-break: break-word;
+}
+.upd-notes-rich p,
+.upd-notes-rich div {
+  margin: 4px 0;
+}
+.upd-notes-rich ul,
+.upd-notes-rich ol {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.upd-notes-rich li {
+  margin: 2px 0;
+}
+.upd-notes-rich h3,
+.upd-notes-rich h4 {
+  margin: 8px 0 4px;
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+/* =========================================================
+   ANIMATED LAUNCH SPLASH (Option F · Minimal Tide)
+   ========================================================= */
+.app-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(170deg, #0b2545 0%, #0b2545 55%, #0d3a68 100%);
+  overflow: hidden;
+  transition: opacity 0.45s cubic-bezier(.4, 0, .2, 1), transform 0.45s cubic-bezier(.4, 0, .2, 1);
+}
+
+.app-splash.faded {
+  opacity: 0;
+  transform: scale(1.04);
+  pointer-events: none;
+}
+
+.splash-waves {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 140px;
+  opacity: 0.42;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.splash-wave-track {
+  width: 200%;
+  height: 100%;
+  animation: splashWaveDrift 6s linear infinite;
+}
+
+.splash-logo-wrap {
+  position: relative;
+  z-index: 2;
+  width: 112px;
+  height: 112px;
+  border-radius: 28px;
+  background: linear-gradient(135deg, #0e4282, #082447);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 44px rgba(2, 6, 23, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  animation: splashCalmBreath 3s ease-in-out infinite;
+}
+
+.splash-crab-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.splash-word {
+  position: absolute;
+  top: calc(50% + 76px);
+  left: 0;
+  right: 0;
+  text-align: center;
+  z-index: 2;
+  font-size: 24px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 0.02em;
+  animation: splashWordReveal 0.75s ease both;
+}
+
+.splash-sub {
+  position: absolute;
+  top: calc(50% + 110px);
+  left: 0;
+  right: 0;
+  text-align: center;
+  z-index: 2;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(125, 211, 252, 0.85);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  animation: splashWordReveal 0.85s ease 0.12s both;
+}
+
+.splash-bar {
+  position: absolute;
+  top: calc(50% + 144px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  width: 112px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.splash-bar-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #38bdf8, transparent);
+  animation: splashBarLoad 1.4s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+
+@keyframes splashCalmBreath {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 6px 18px rgba(56, 189, 248, 0.18)); }
+  50% { transform: scale(1.04); filter: drop-shadow(0 12px 28px rgba(56, 189, 248, 0.34)); }
+}
+
+@keyframes splashWaveDrift {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+@keyframes splashWordReveal {
+  0% { opacity: 0; letter-spacing: 0.16em; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes splashBarLoad {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
 /* Desktop defaults for mobile-only Chat composer helpers */
 .mob-postin-lbl,
 .mob-send-ico {

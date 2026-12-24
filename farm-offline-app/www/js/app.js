@@ -4348,9 +4348,23 @@
       });
     }
 
+    var splashStartedAt = Date.now();
     var licOk = await enforceLicenseGate(true);
     if (licOk) {
       await showMainApp();
+    }
+
+    // Fade out animated launch splash smoothly (minimum ~1.05s for polished feel)
+    var splashEl = $('#app-splash');
+    if (splashEl) {
+      var elapsed = Date.now() - splashStartedAt;
+      var waitMs = Math.max(0, 1050 - elapsed);
+      setTimeout(function () {
+        splashEl.classList.add('faded');
+        setTimeout(function () {
+          if (splashEl.parentNode) splashEl.parentNode.removeChild(splashEl);
+        }, 500);
+      }, waitMs);
     }
 
     // App update prompt check (silent when offline)
@@ -4365,7 +4379,38 @@
         var modal = $('#app-update-modal');
         if (!modal) return;
         if ($('#upd-version')) $('#upd-version').textContent = 'Version ' + (upd.versionName || upd.versionCode);
-        if ($('#upd-notes')) $('#upd-notes').textContent = upd.notes || 'Bug fixes and improvements. Tap Update when prompted (do not uninstall).';
+        if ($('#upd-notes')) {
+          var notesEl = $('#upd-notes');
+          notesEl.classList.add('upd-notes-rich');
+          var rawNotes = String(upd.notes || '').trim();
+          if (rawNotes) {
+            var tpl = document.createElement('template');
+            tpl.innerHTML = rawNotes;
+            var allowedTags = { B:1, STRONG:1, I:1, EM:1, U:1, BR:1, P:1, DIV:1, UL:1, OL:1, LI:1, H3:1, H4:1, SPAN:1 };
+            (function cleanNode(node) {
+              var kids = Array.prototype.slice.call(node.childNodes);
+              for (var i = 0; i < kids.length; i++) {
+                var ch = kids[i];
+                if (ch.nodeType === 1) {
+                  if (!allowedTags[ch.tagName]) {
+                    if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') {
+                      node.removeChild(ch);
+                    } else {
+                      while (ch.firstChild) node.insertBefore(ch.firstChild, ch);
+                      node.removeChild(ch);
+                    }
+                  } else {
+                    while (ch.attributes.length > 0) ch.removeAttribute(ch.attributes[0].name);
+                    cleanNode(ch);
+                  }
+                }
+              }
+            })(tpl.content);
+            notesEl.innerHTML = tpl.innerHTML;
+          } else {
+            notesEl.textContent = 'Bug fixes and improvements. Tap Update when prompted (do not uninstall).';
+          }
+        }
         if ($('#upd-later-btn')) $('#upd-later-btn').hidden = !!upd.forceUpdate;
         modal.hidden = false;
       } catch (e) {}
