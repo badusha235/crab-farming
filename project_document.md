@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 3` (`versionName: "1.3"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).
 - **2026-12-24**: Revamped the mobile **Chat** screen (`@media (max-width: 768px)`) in `farm-offline-app/` (`www/index.html`, `www/css/style.css`) to match the mockup: overlapping `Community / Personal` segmented toggle inside the dark navy header, scrollbar-free topic filter pills, rounded white message cards, and sticky bottom composer with `Post in` topic dropdown pill, rounded input, and circular burnt-orange paper-plane **Send** button. Desktop layout untouched.
 - **2026-12-24**: Added **50-box range selector** dropdown (`#box-range`: `Boxes 1–50`, `Boxes 51–100`, …) next to **Find box no.** in `farm-offline-app/` (auto-shown when `box_count > 50`; searching ignores the range).
 - **2026-12-24**: Increased the maximum box count limit in `farm-offline-app/` from `500` to **`1,000`** (`www/index.html`, `www/js/app.js`, `www/js/offline-db.js`).
