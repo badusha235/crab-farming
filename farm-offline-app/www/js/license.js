@@ -167,6 +167,21 @@
     }
   }
 
+  // Helper: fetch with hard timeout so offline/slow networks never hang startup
+  async function fetchWithTimeout(url, options, timeoutMs) {
+    if (typeof AbortController === 'undefined') {
+      return fetch(url, options);
+    }
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, timeoutMs || 4000);
+    try {
+      var opts = Object.assign({}, options || {}, { signal: ctrl.signal });
+      return await fetch(url, opts);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   var License = {
     getDeviceId: getDeviceId,
 
@@ -205,7 +220,7 @@
     checkOnlineUpdate: async function () {
       var deviceId = getDeviceId();
       var url = LICENSE_SERVER_BASE + '/licenses/' + encodeURIComponent(deviceId) + '.json?t=' + Date.now();
-      var resp = await fetch(url, { method: 'GET' });
+      var resp = await fetchWithTimeout(url, { method: 'GET' }, 4000);
       if (!resp.ok) {
         throw new Error('No online license update found (' + resp.status + ')');
       }
@@ -235,7 +250,7 @@
 
     checkAppUpdate: async function () {
       var url = LICENSE_SERVER_BASE + '/app-version.json?t=' + Date.now();
-      var resp = await fetch(url, { method: 'GET' });
+      var resp = await fetchWithTimeout(url, { method: 'GET' }, 4000);
       if (!resp.ok) return null;
       var info = await resp.json();
       if (!info || !info.apkUrl) return null;

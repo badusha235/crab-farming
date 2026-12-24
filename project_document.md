@@ -281,6 +281,15 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-24**: Revamped the mobile **Chat** screen (`@media (max-width: 768px)`) in `farm-offline-app/` (`www/index.html`, `www/css/style.css`) to match the mockup: overlapping `Community / Personal` segmented toggle inside the dark navy header, scrollbar-free topic filter pills, rounded white message cards, and sticky bottom composer with `Post in` topic dropdown pill, rounded input, and circular burnt-orange paper-plane **Send** button. Desktop layout untouched.
+- **2026-12-24**: Added **50-box range selector** dropdown (`#box-range`: `Boxes 1–50`, `Boxes 51–100`, …) next to **Find box no.** in `farm-offline-app/` (auto-shown when `box_count > 50`; searching ignores the range).
+- **2026-12-24**: Increased the maximum box count limit in `farm-offline-app/` from `500` to **`1,000`** (`www/index.html`, `www/js/app.js`, `www/js/offline-db.js`).
+- **2026-12-24**: Locked background page scrolling (`overflow: hidden; overscroll-behavior: none;`) whenever any modal or `#sheet` (including Settings) is open inside `farm-offline-app/www/css/style.css`.
+- **2026-12-24**: Removed `Client: ...` from the license status line inside Settings (`#s-lic-info`) in `farm-offline-app/www/js/app.js` (now shows only `Device ID · Valid until ...`).
+- **2026-12-24**: Removed the **Logo** upload option from Settings (`www/index.html`) and removed auto-focus on `#s-count` inside `openSettingsModal()` (`www/js/app.js`) so opening Settings no longer pops up the mobile keypad (`farm-offline-app/`).
+- **2026-12-24**: Renamed **Export Backup (JSON)** / **Export Backup Data (JSON)** buttons to **Export Backup** in `farm-offline-app/www/index.html`.
+- **2026-12-24**: Fixed missing `downloadText()` helper in `farm-offline-app/www/js/app.js` for **Export Backup (JSON)** — saves natively to Android **Documents** folder via `@capacitor/filesystem` with `<a download>` browser fallback.
+- **2026-12-24**: Fixed 20–60s cold-start hang and blue Capacitor splash screen in `farm-offline-app/`: added 4s `AbortController` timeout (`fetchWithTimeout`) in `www/js/license.js`, made `enforceLicenseGate(true)` check local license first and sync online in the background (`www/js/app.js`), and replaced the default blue Capacitor launch splash with our custom crab icon on `#0B3A75` (`res/drawable/splash_crab.xml` + `res/values/styles.xml`).
 - **2026-12-24**: Updated archive folder in `farm-license-tool/server.js` to `downloads/app-versions/` (plural) to match the existing folder name.
 - **2026-12-24**: Auto-archived previous `downloads/app.apk` on new upload in `farm-license-tool/server.js` → moved to `downloads/app-version/apk_<prev_version_name>.apk` (adds timestamp suffix if that filename already exists).
 - **2026-12-24**: Added direct **browser APK upload** (`POST /api/upload-apk`, `GET /api/apk-info`, progress bar UI) inside `farm-license-tool/server.js` → **App Updates** saving to `downloads/app.apk` (max 100 MB), and set default APK URL to **`https://license.bmaker.in/downloads/app.apk`**.

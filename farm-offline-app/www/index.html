@@ -36,7 +36,7 @@
         </div>
 
         <button type="button" class="btn primary full-w" id="btn-lic-activate">Activate License</button>
-        <button type="button" class="btn full-w" id="btn-lic-backup" style="margin-top:8px">Export Backup Data (JSON)</button>
+        <button type="button" class="btn full-w" id="btn-lic-backup" style="margin-top:8px">Export Backup</button>
       </div>
 
       <p class="login-footer-note" id="lic-meta">Your saved farm data is safe on this device.</p>
@@ -162,7 +162,10 @@
     <section class="mob-boxes-card" id="stats-mob" aria-label="Farm summary"></section>
     <section class="stats" id="stats" aria-label="Farm summary"></section>
     <div class="bar">
-      <input class="search" id="search" type="search" inputmode="numeric" placeholder="Find box no." aria-label="Find box number">
+      <div class="box-search-row">
+        <input class="search" id="search" type="search" inputmode="numeric" placeholder="Find box no." aria-label="Find box number">
+        <select class="box-range-sel" id="box-range" aria-label="Box range" hidden></select>
+      </div>
       <div class="chips" id="chips" role="group" aria-label="Filter by status"></div>
       <span class="spacer"></span>
     </div>
@@ -428,14 +431,22 @@
         <div class="info-chat-feed" id="info-chat-feed" aria-live="polite"></div>
 
         <form class="info-chat-composer" id="info-chat-form">
-          <select class="control-select info-chat-topic-select" id="info-chat-topic" aria-label="Message topic">
-            <option value="Medicine & Health">💊 Medicine &amp; Health</option>
-            <option value="Water Quality">💧 Water Quality</option>
-            <option value="Feeding">🦀 Feeding</option>
-            <option value="General">💬 General</option>
-          </select>
-          <input type="text" class="info-chat-input" id="info-chat-input" placeholder="Ask a doubt or share a tip with the community..." autocomplete="off">
-          <button type="submit" class="btn primary" id="info-chat-send">Send</button>
+          <div class="mob-postin-row">
+            <span class="mob-postin-lbl">Post in</span>
+            <select class="control-select info-chat-topic-select" id="info-chat-topic" aria-label="Message topic">
+              <option value="Medicine & Health">Medicine &amp; Health</option>
+              <option value="Water Quality">Water Quality</option>
+              <option value="Feeding">Feeding</option>
+              <option value="General">General</option>
+            </select>
+          </div>
+          <div class="mob-send-row">
+            <input type="text" class="info-chat-input" id="info-chat-input" placeholder="Ask the community..." autocomplete="off">
+            <button type="submit" class="btn primary" id="info-chat-send" aria-label="Send">
+              <span class="desk-send-lbl">Send</span>
+              <svg class="mob-send-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22L11 13L2 9L22 2Z"/></svg>
+            </button>
+          </div>
         </form>
       </div>
 
@@ -455,8 +466,13 @@
           </div>
           <div class="info-chat-feed" id="info-dm-feed" aria-live="polite"></div>
           <form class="info-chat-composer" id="info-dm-form">
-            <input type="text" class="info-chat-input" id="info-dm-input" placeholder="Write a private message..." autocomplete="off">
-            <button type="submit" class="btn primary" id="info-dm-send">Send</button>
+            <div class="mob-send-row">
+              <input type="text" class="info-chat-input" id="info-dm-input" placeholder="Write a private message..." autocomplete="off">
+              <button type="submit" class="btn primary" id="info-dm-send" aria-label="Send">
+                <span class="desk-send-lbl">Send</span>
+                <svg class="mob-send-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13"/><path d="M22 2L15 22L11 13L2 9L22 2Z"/></svg>
+              </button>
+            </div>
           </form>
         </div>
       </div>
@@ -775,7 +791,7 @@
     <p class="muted" id="bm-sub" style="margin:0;font-size:14px"></p>
     <div class="field">
       <label class="lbl" for="bm-n">New box no.</label>
-      <input id="bm-n" type="number" inputmode="numeric" min="1" max="500" step="1">
+      <input id="bm-n" type="number" inputmode="numeric" min="1" max="1000" step="1">
     </div>
     <p class="calc" id="bm-calc"></p>
     <div class="actions">
@@ -898,19 +914,10 @@
   <div class="card" role="dialog" aria-modal="true" aria-labelledby="set-title">
     <h2 id="set-title">Farm setup</h2>
     <div class="field">
-      <span class="lbl">Logo</span>
-      <div class="logo-picker">
-        <img id="s-logo-preview" class="logo-preview" alt="Logo preview" hidden>
-        <button type="button" class="btn small" id="s-logo-pick">Upload logo</button>
-        <button type="button" class="btn small danger ghost" id="s-logo-clear" hidden>Remove</button>
-        <input id="s-logo-file" type="file" accept="image/*" hidden>
-      </div>
-    </div>
-    <div class="field">
       <label class="lbl" for="s-count">Number of boxes</label>
-      <input id="s-count" type="number" inputmode="numeric" min="1" max="500" step="1">
+      <input id="s-count" type="number" inputmode="numeric" min="1" max="1000" step="1">
     </div>
-    <p class="muted" style="margin:0;font-size:13px">Boxes are numbered 1 to N (up to 500). Any occupied box stays visible.</p>
+    <p class="muted" style="margin:0;font-size:13px">Boxes are numbered 1 to N (up to 1000). Any occupied box stays visible.</p>
     
     <h3>Appearance</h3>
     <div class="control-chips" id="settings-theme-chips" role="group" aria-label="Theme mode">
@@ -922,7 +929,7 @@
     <p class="muted" id="s-lic-info" style="margin:0;font-size:12.5px">Checking license...</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button type="button" class="btn small" id="s-lic-manage">Enter new license</button>
-      <button type="button" class="btn small" id="s-backup-export">Export Backup (JSON)</button>
+      <button type="button" class="btn small" id="s-backup-export">Export Backup</button>
       <button type="button" class="btn small" id="s-backup-import">Restore Backup</button>
       <input type="file" id="s-backup-file" accept=".json,application/json" hidden>
     </div>

@@ -217,7 +217,7 @@
         app_title: patch.app_title !== undefined ? (String(patch.app_title).trim() || 'Crab Box Register') : cur.app_title,
         farm_name: patch.farm_name !== undefined ? String(patch.farm_name).trim() : cur.farm_name,
         logo_url: patch.logo_url !== undefined ? String(patch.logo_url || '') : (cur.logo_url || ''),
-        box_count: patch.box_count !== undefined ? Math.max(1, Math.min(500, parseInt(patch.box_count, 10) || 40)) : cur.box_count,
+        box_count: patch.box_count !== undefined ? Math.max(1, Math.min(1000, parseInt(patch.box_count, 10) || 40)) : cur.box_count,
         temp_min: patch.temp_min !== undefined ? patch.temp_min : cur.temp_min,
         temp_max: patch.temp_max !== undefined ? patch.temp_max : cur.temp_max,
         ph_min: patch.ph_min !== undefined ? patch.ph_min : cur.ph_min,
@@ -421,7 +421,7 @@
         if (!crab) throw new Error('Crab #' + a.crab_id + ' not found');
         if (crab.status === 'moved') throw new Error('Crab ' + crab.batch_no + ' is already moved');
         var boxNo = parseInt(a.box_no, 10);
-        if (isNaN(boxNo) || boxNo < 1 || boxNo > 500) throw new Error('Invalid box number ' + a.box_no);
+        if (isNaN(boxNo) || boxNo < 1 || boxNo > 1000) throw new Error('Invalid box number ' + a.box_no);
         if (s.boxes[boxNo]) throw new Error('Box ' + boxNo + ' is already occupied');
 
         var del = s.deliveries.find(function (d) { return d.id === crab.delivery_id; });
@@ -478,7 +478,7 @@
       await initPromise;
       var s = loadStoreSync();
       var boxNo = parseInt(num, 10);
-      if (isNaN(boxNo) || boxNo < 1 || boxNo > 500) throw new Error('Box number must be 1 to 500');
+      if (isNaN(boxNo) || boxNo < 1 || boxNo > 1000) throw new Error('Box number must be 1 to 1000');
 
       var existing = s.boxes[boxNo];
       var status = data.status || (existing ? existing.status : 'growing');
@@ -569,7 +569,7 @@
       var s = loadStoreSync();
       var from = parseInt(fromNum, 10);
       var to = parseInt(toNum, 10);
-      if (isNaN(to) || to < 1 || to > 500) throw new Error('Target box must be 1 to 500');
+      if (isNaN(to) || to < 1 || to > 1000) throw new Error('Target box must be 1 to 1000');
       var src = s.boxes[from];
       if (!src) throw new Error('Source box ' + from + ' is empty');
       if (s.boxes[to]) throw new Error('Box ' + to + ' is already occupied');

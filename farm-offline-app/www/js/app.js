@@ -361,14 +361,46 @@
     });
   }
 
+  function renderBoxRangeSelect(total) {
+    var sel = $('#box-range');
+    if (!sel) return;
+    var RANGE_SIZE = 50;
+    if (total <= RANGE_SIZE) {
+      sel.hidden = true;
+      S.boxRangeIdx = 0;
+      return;
+    }
+    var rangeCount = Math.ceil(total / RANGE_SIZE);
+    if (typeof S.boxRangeIdx !== 'number' || S.boxRangeIdx < 0 || S.boxRangeIdx >= rangeCount) {
+      S.boxRangeIdx = 0;
+    }
+    var html = '';
+    for (var i = 0; i < rangeCount; i++) {
+      var from = i * RANGE_SIZE + 1;
+      var to = Math.min(total, (i + 1) * RANGE_SIZE);
+      html += '<option value="' + i + '"' + (i === S.boxRangeIdx ? ' selected' : '') + '>Boxes ' + from + '–' + to + '</option>';
+    }
+    if (sel.innerHTML !== html) sel.innerHTML = html;
+    sel.value = String(S.boxRangeIdx);
+    sel.hidden = false;
+  }
+
   function renderBoxesGrid() {
     renderBoxesStats();
     renderBoxesChips();
 
     var host = $('#grid'); host.textContent = '';
     var total = maxBoxNum(), shown = 0, q = (S.q || '').trim();
+    renderBoxRangeSelect(total);
 
-    for (var n = 1; n <= total; n++) {
+    var startN = 1, endN = total;
+    if (!q && total > 50) {
+      var rIdx = S.boxRangeIdx || 0;
+      startN = rIdx * 50 + 1;
+      endN = Math.min(total, (rIdx + 1) * 50);
+    }
+
+    for (var n = startN; n <= endN; n++) {
       var rec = S.boxes[n];
       var stKey = rec ? rec.status : 'empty';
       if (S.filter !== 'all' && stKey !== S.filter) continue;
@@ -741,8 +773,8 @@
   async function saveBoxMove() {
     var from = S.openBoxNo;
     var target = parseInt($('#bm-n').value, 10);
-    if (!target || target < 1 || target > 500) {
-      toast('Enter a box number between 1 and 500.');
+    if (!target || target < 1 || target > 1000) {
+      toast('Enter a box number between 1 and 1000.');
       $('#bm-n').focus(); return;
     }
     if (target === from) {
@@ -1573,7 +1605,7 @@
 
       var td3 = document.createElement('td');
       var inp = document.createElement('input');
-      inp.type = 'number'; inp.inputMode = 'numeric'; inp.min = '1'; inp.max = '500'; inp.step = '1';
+      inp.type = 'number'; inp.inputMode = 'numeric'; inp.min = '1'; inp.max = '1000'; inp.step = '1';
       inp.value = freeBoxes[i] || '';
       inp.style.minWidth = '75px';
       inp.setAttribute('aria-label', 'Box number for ' + c.batch_no);
@@ -1603,8 +1635,8 @@
       var c = MV.list[i];
       var inp = MV.inputs[c.id];
       var bNo = parseInt(inp.value, 10);
-      if (isNaN(bNo) || bNo < 1 || bNo > 500) {
-        toast('Box number for ' + c.batch_no + ' must be 1 to 500.');
+      if (isNaN(bNo) || bNo < 1 || bNo > 1000) {
+        toast('Box number for ' + c.batch_no + ' must be 1 to 1000.');
         inp.focus(); return;
       }
       if (S.boxes[bNo]) {
@@ -3430,20 +3462,19 @@
         var el = $('#s-lic-info');
         if (!el) return;
         if (st.valid && st.payload) {
-          el.textContent = 'Device: ' + window.CrabLicense.getDeviceId() + ' · Client: ' + st.payload.c + ' · Valid until ' + fmtDate((st.payload.e || '').slice(0, 10));
+          el.textContent = 'Device: ' + window.CrabLicense.getDeviceId() + ' · Valid until ' + fmtDate((st.payload.e || '').slice(0, 10));
         } else {
           el.textContent = 'Device: ' + window.CrabLicense.getDeviceId() + ' · ' + (st.reason || 'Inactive');
         }
       });
     }
     $('#settings').hidden = false;
-    $('#s-count').focus();
   }
 
   async function saveSettings() {
     var count = parseInt($('#s-count').value, 10);
-    if (isNaN(count) || count < 1 || count > 500) {
-      toast('Enter box count from 1 to 500.');
+    if (isNaN(count) || count < 1 || count > 1000) {
+      toast('Enter box count from 1 to 1000.');
       $('#s-count').focus(); return;
     }
 
@@ -3631,6 +3662,12 @@
       S.q = e.target.value;
       renderBoxesGrid();
     });
+    if ($('#box-range')) {
+      $('#box-range').addEventListener('change', function (e) {
+        S.boxRangeIdx = parseInt(e.target.value, 10) || 0;
+        renderBoxesGrid();
+      });
+    }
     $('#exp-boxes') && $('#exp-boxes').addEventListener('click', function () {});
 
     // Box Sheet
@@ -4107,12 +4144,39 @@
     });
   }
 
+  async function downloadText(filename, content, mimeType) {
+    var fsPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
+    var isNative = window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform();
+    if (isNative && fsPlugin && typeof fsPlugin.writeFile === 'function') {
+      await fsPlugin.writeFile({
+        path: filename,
+        data: content,
+        directory: 'DOCUMENTS',
+        encoding: 'utf8',
+        recursive: true
+      });
+      return 'Documents/' + filename;
+    }
+    var blob = new Blob([content], { type: mimeType || 'application/json;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 200);
+    return filename;
+  }
+
   async function downloadJsonBackup() {
     try {
       var json = await window.CrabApi.exportBackupJson();
       var fname = 'crab-farm-backup-' + today() + '.json';
-      downloadText(fname, json, 'application/json');
-      toast('Backup exported: ' + fname);
+      var savedTo = await downloadText(fname, json, 'application/json');
+      toast('Backup saved: ' + savedTo);
     } catch (err) {
       toast('Backup failed: ' + err.message);
     }
@@ -4146,13 +4210,43 @@
     }
   }
 
+  async function syncOnlineLicenseBackground() {
+    if (!window.CrabLicense) return;
+    try {
+      await window.CrabLicense.checkOnlineUpdate();
+      var stAfter = await window.CrabLicense.checkStatus();
+      var licView = $('#view-license');
+      var wasLocked = licView && !licView.hidden;
+      if (!stAfter.valid) {
+        showLicenseView(stAfter);
+      } else if (wasLocked || $('#main-app').hidden) {
+        if (licView) licView.hidden = true;
+        await showMainApp();
+      }
+    } catch (e) {}
+  }
+
   async function enforceLicenseGate(isStartup) {
     if (!window.CrabLicense) return true;
-    // Try silent online license check (for remote block/renewal); ignore network errors when offline
+    // Always verify local saved license FIRST so app startup is instant (no 20-60s network wait)
+    var st = await window.CrabLicense.checkStatus();
+    if (isStartup) {
+      // Check online server silently in the background for remote block/renewal
+      setTimeout(function () { syncOnlineLicenseBackground(); }, 300);
+      if (!st.valid) {
+        showLicenseView(st);
+        return false;
+      }
+      var licViewStart = $('#view-license');
+      if (licViewStart) licViewStart.hidden = true;
+      return true;
+    }
+
+    // Background / resume checks: sync online silently (4s timeout) then enforce status
     try {
       await window.CrabLicense.checkOnlineUpdate();
     } catch (e) {}
-    var st = await window.CrabLicense.checkStatus();
+    st = await window.CrabLicense.checkStatus();
     if (!st.valid) {
       showLicenseView(st);
       return false;
@@ -4160,7 +4254,7 @@
     var licView = $('#view-license');
     var wasLocked = licView && !licView.hidden;
     if (licView) licView.hidden = true;
-    if (!isStartup && (wasLocked || $('#main-app').hidden)) {
+    if (wasLocked || $('#main-app').hidden) {
       await showMainApp();
     }
     return true;
