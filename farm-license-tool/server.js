@@ -168,12 +168,28 @@ function requireAdminAuth(req, res, urlPath) {
   return false;
 }
 
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#0b3a75"/>
+  <path d="M18 28C11 26 8 20 11 14C14 10 19 13 17 18C20 17 22 20 20 24" fill="none" stroke="#ff7a45" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 28C53 26 56 20 53 14C50 10 45 13 47 18C44 17 42 20 44 24" fill="none" stroke="#ff7a45" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M17 34L8 37M18 40L9 45M21 45L14 52" fill="none" stroke="#fa541c" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M47 34L56 37M46 40L55 45M43 45L50 52" fill="none" stroke="#fa541c" stroke-width="3.5" stroke-linecap="round"/>
+  <ellipse cx="32" cy="36" rx="16" ry="12" fill="#ff5722"/>
+  <ellipse cx="32" cy="33" rx="12" ry="7" fill="#ff8a50" opacity="0.5"/>
+  <circle cx="26" cy="24" r="3.2" fill="#0b1f3a"/>
+  <circle cx="38" cy="24" r="3.2" fill="#0b1f3a"/>
+  <circle cx="25.2" cy="23.2" r="1.1" fill="#ffffff"/>
+  <circle cx="37.2" cy="23.2" r="1.1" fill="#ffffff"/>
+</svg>`;
+
 const LOGIN_HTML = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign In · Farm License Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="alternate icon" href="/favicon.svg">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -296,6 +312,8 @@ const HTML = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Farm License Admin</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="alternate icon" href="/favicon.svg">
   <style>
     :root {
       --bg: #f1f5f9;
@@ -1727,6 +1745,15 @@ const HTML = `<!doctype html>
 
 const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
+
+  // PUBLIC favicon so browser tab icon loads before & after login
+  if (req.method === 'GET' && (urlPath === '/favicon.svg' || urlPath === '/favicon.ico')) {
+    res.writeHead(200, {
+      'Content-Type': 'image/svg+xml',
+      'Cache-Control': 'public, max-age=86400'
+    });
+    return res.end(FAVICON_SVG);
+  }
 
   // PUBLIC endpoint for mobile apps: GET /licenses/<DEVICE_ID>.json
   const licMatch = urlPath.match(/^\/licenses\/([A-Za-z0-9_-]+)\.json$/);

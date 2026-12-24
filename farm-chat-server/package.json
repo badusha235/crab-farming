@@ -1,0 +1,10 @@
+{
+  "name": "farm-chat-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight zero-dependency community and direct chat server for Crab Farm offline app",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

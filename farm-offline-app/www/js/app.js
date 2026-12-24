@@ -3100,79 +3100,202 @@
   }
 
   /* ---------- Info & Community Chat ---------- */
-  var INFO_CHAT_KEY = 'crab_community_chat_v1';
-  var INFO_DM_KEY = 'crab_personal_chat_v1';
+  var INFO_CHAT_KEY = 'crab_community_chat_v2';
+  var INFO_DM_KEY = 'crab_personal_chat_v2';
+  var INFO_NICK_KEY = 'crab_chat_nickname_v1';
   var infoChatMode = 'community';
   var infoChatFilter = 'All';
-  var activeDmPeerId = 'dr-nair';
+  var activeDmPeerId = '';
 
-  var dmContacts = [
-    { id: 'dr-nair', name: 'Dr. Nair (Aquaculture Vet)', role: 'Medicine & Disease Specialist · Online' },
-    { id: 'ramesh', name: 'Ramesh (Kochi Farm)', role: 'Vertical Crab Farmer · Online' },
-    { id: 'suresh', name: 'Suresh (Chennai RAS)', role: 'RAS & Water Quality · Online' },
-    { id: 'anand', name: 'Anand (MudCrab Hub)', role: 'Feeding & Grow-out · Away' }
-  ];
+  var dmContacts = [];
 
   var infoDmMessages = (function () {
     try {
       var saved = JSON.parse(localStorage.getItem(INFO_DM_KEY) || 'null');
       if (saved && typeof saved === 'object') return saved;
     } catch (e) {}
-    return {
-      'dr-nair': [
-        { author: 'Dr. Nair (Aquaculture Vet)', text: 'Hello! Feel free to message me directly for any crab medicine or disease doubts.', time: '09:45 AM', mine: false }
-      ],
-      'ramesh': [
-        { author: 'Ramesh (Kochi Farm)', text: 'Hey, let me know how your new vertical boxes are performing this week.', time: '10:30 AM', mine: false }
-      ],
-      'suresh': [
-        { author: 'Suresh (Chennai RAS)', text: 'Ping me anytime if you need help calibrating your pH or salinity levels.', time: '11:15 AM', mine: false }
-      ],
-      'anand': []
-    };
+    return {};
   })();
   var infoChatMessages = (function () {
     try {
       var saved = JSON.parse(localStorage.getItem(INFO_CHAT_KEY) || 'null');
-      if (Array.isArray(saved) && saved.length) return saved;
+      if (Array.isArray(saved)) return saved;
     } catch (e) {}
-    return [
-      {
-        id: 1,
-        author: 'Ramesh (Kochi Farm)',
-        topic: 'Medicine & Health',
-        text: 'Noticed white spot on two crabs after molting. Should I isolate them and use potassium permanganate bath?',
-        time: '10:15 AM',
-        mine: false
-      },
-      {
-        id: 2,
-        author: 'Dr. Nair (Aquaculture Vet)',
-        topic: 'Medicine & Health',
-        text: 'Yes, isolate immediately in a separate quarantine box. Maintain salinity around 22-25 ppt and add vitamin C + probiotic booster to feed.',
-        time: '10:22 AM',
-        mine: false
-      },
-      {
-        id: 3,
-        author: 'Suresh (Chennai RAS)',
-        topic: 'Water Quality',
-        text: 'Ammonia spiked to 0.25 mg/L this morning. Did a 25% brackish water exchange and increased aeration—back to 0.06 now.',
-        time: '11:05 AM',
-        mine: false
-      },
-      {
-        id: 4,
-        author: 'Anand (MudCrab Hub)',
-        topic: 'Feeding',
-        text: 'For 400g+ crabs, feeding chopped trash fish once in the evening keeps water cleaner than twice a day.',
-        time: '11:40 AM',
-        mine: false
-      }
-    ];
+    return [];
   })();
 
-  function renderInfoChat() {
+  var CHAT_SERVER_BASE = 'https://chat.bmaker.in';
+  var chatPollTimer = null;
+  var chatLiveCommunityLoaded = false;
+
+  function cleanChatNickname(raw) {
+    var s = String(raw || '').replace(/[\u0000-\u001F]/g, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (s.length < 2) return '';
+    return s;
+  }
+
+  function getChatNickname() {
+    try { return cleanChatNickname(localStorage.getItem(INFO_NICK_KEY) || ''); }
+    catch (e) { return ''; }
+  }
+
+  function syncChatNickUI() {
+    var nick = getChatNickname();
+    var text = nick || 'Set nickname';
+    var l1 = $('#chat-nick-label');
+    var l2 = $('#chat-dm-nick-label');
+    if (l1) l1.textContent = text;
+    if (l2) l2.textContent = text;
+  }
+
+  function openChatNickModal() {
+    var modal = $('#chat-nick-modal');
+    var inp = $('#chat-nick-input');
+    var err = $('#chat-nick-err');
+    if (!modal || !inp) return;
+    inp.value = getChatNickname();
+    if (err) { err.hidden = true; err.textContent = ''; }
+    modal.hidden = false;
+    setTimeout(function () { try { inp.focus(); } catch (e) {} }, 60);
+  }
+
+  function pushChatProfile() {
+    var me = getMyChatIdentity();
+    if (!me.deviceId || !me.name) return;
+    chatFetch('/api/chat/profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: me.deviceId, displayName: me.name })
+    }).catch(function () {});
+  }
+
+  function getMyChatIdentity() {
+    var devId = (window.CrabLicense && window.CrabLicense.getDeviceId) ? window.CrabLicense.getDeviceId() : '';
+    var nick = getChatNickname();
+    return { deviceId: devId, name: nick };
+  }
+
+  function fmtChatTime(iso) {
+    if (!iso) return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+
+  async function chatFetch(url, opts) {
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var t = ctrl ? setTimeout(function () { ctrl.abort(); }, 4500) : null;
+    try {
+      var merged = Object.assign({}, opts || {});
+      if (ctrl) merged.signal = ctrl.signal;
+      return await fetch(CHAT_SERVER_BASE + url, merged);
+    } finally {
+      if (t) clearTimeout(t);
+    }
+  }
+
+  async function syncCommunityFromServer() {
+    try {
+      var res = await chatFetch('/api/chat/community?topic=All');
+      if (!res.ok) return;
+      var data = await res.json();
+      var me = getMyChatIdentity().deviceId;
+      if (Array.isArray(data.messages)) {
+        chatLiveCommunityLoaded = true;
+        infoChatMessages = data.messages.map(function (m) {
+          return {
+            id: m.id,
+            deviceId: m.deviceId,
+            author: m.authorName || m.deviceId,
+            topic: m.topic || 'General',
+            text: m.text || '',
+            time: fmtChatTime(m.createdAt),
+            mine: !!me && m.deviceId === me
+          };
+        });
+        try { localStorage.setItem(INFO_CHAT_KEY, JSON.stringify(infoChatMessages)); } catch (e) {}
+        if (S.tab === 'info' && infoChatMode === 'community') renderInfoChat(true);
+      }
+    } catch (e) {}
+  }
+
+  async function syncMembersFromServer() {
+    try {
+      var me = getMyChatIdentity();
+      if (!me.deviceId) return;
+      var res = await chatFetch('/api/chat/members?me=' + encodeURIComponent(me.deviceId));
+      if (!res.ok) return;
+      var data = await res.json();
+      if (Array.isArray(data.members) && data.members.length) {
+        dmContacts = data.members.map(function (m) {
+          return {
+            id: m.deviceId,
+            deviceId: m.deviceId,
+            name: m.displayName || m.deviceId,
+            role: 'Farm Member · ' + m.deviceId
+          };
+        });
+        if (!dmContacts.some(function (c) { return c.id === activeDmPeerId; })) {
+          activeDmPeerId = dmContacts[0].id;
+        }
+        if (S.tab === 'info' && infoChatMode === 'personal') renderPersonalChat();
+      }
+    } catch (e) {}
+  }
+
+  async function syncDmFromServer(peerDeviceId) {
+    try {
+      var me = getMyChatIdentity().deviceId;
+      if (!me || !peerDeviceId || !/^CRAB-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(peerDeviceId)) return;
+      var res = await chatFetch('/api/chat/dm?me=' + encodeURIComponent(me) + '&peer=' + encodeURIComponent(peerDeviceId));
+      if (!res.ok) return;
+      var data = await res.json();
+      if (Array.isArray(data.messages)) {
+        infoDmMessages[peerDeviceId] = data.messages.map(function (m) {
+          return {
+            id: m.id,
+            author: m.fromDeviceId === me ? 'You' : (m.fromName || m.fromDeviceId),
+            text: m.text || '',
+            time: fmtChatTime(m.createdAt),
+            mine: m.fromDeviceId === me
+          };
+        });
+        try { localStorage.setItem(INFO_DM_KEY, JSON.stringify(infoDmMessages)); } catch (e) {}
+        if (S.tab === 'info' && infoChatMode === 'personal' && activeDmPeerId === peerDeviceId) {
+          renderPersonalChat(true);
+        }
+      }
+    } catch (e) {}
+  }
+
+  function startChatPolling() {
+    stopChatPolling();
+    syncChatNickUI();
+    var me = getMyChatIdentity();
+    if (me.deviceId && me.name) {
+      pushChatProfile();
+    }
+    syncCommunityFromServer();
+    syncMembersFromServer();
+    if (activeDmPeerId) syncDmFromServer(activeDmPeerId);
+    chatPollTimer = setInterval(function () {
+      if (S.tab !== 'info' || document.hidden) return;
+      if (infoChatMode === 'community') syncCommunityFromServer();
+      else {
+        syncMembersFromServer();
+        if (activeDmPeerId) syncDmFromServer(activeDmPeerId);
+      }
+    }, 5000);
+  }
+
+  function stopChatPolling() {
+    if (chatPollTimer) {
+      clearInterval(chatPollTimer);
+      chatPollTimer = null;
+    }
+  }
+
+  function renderInfoChat(skipScrollOverride) {
     var feed = $('#info-chat-feed');
     if (!feed) return;
     feed.textContent = '';
@@ -3220,7 +3343,7 @@
         dmBtn.textContent = '💬 Message';
         dmBtn.title = 'Send personal message to ' + m.author;
         dmBtn.addEventListener('click', function () {
-          openPersonalChatWith(m.author);
+          openPersonalChatWith(m.author, m.deviceId);
         });
         meta.appendChild(dmBtn);
       }
@@ -3234,18 +3357,37 @@
       feed.appendChild(msg);
     });
 
-    feed.scrollTop = feed.scrollHeight;
-    renderPersonalChat();
+    if (!skipScrollOverride) feed.scrollTop = feed.scrollHeight;
+    renderPersonalChat(skipScrollOverride);
   }
 
-  function renderPersonalChat() {
+  function renderPersonalChat(skipScrollOverride) {
     var contactsEl = $('#info-dm-contacts');
     var feedEl = $('#info-dm-feed');
     var peerNameEl = $('#info-dm-peer-name');
     var peerRoleEl = $('#info-dm-peer-role');
     if (!contactsEl || !feedEl) return;
 
-    var activePeer = dmContacts.find(function (c) { return c.id === activeDmPeerId; }) || dmContacts[0];
+    var activePeer = dmContacts.find(function (c) { return c.id === activeDmPeerId; }) || dmContacts[0] || null;
+    if (!activePeer) {
+      if (peerNameEl) peerNameEl.textContent = 'No members online yet';
+      if (peerRoleEl) peerRoleEl.textContent = 'Other licensed users will appear here once they open Chat';
+      contactsEl.textContent = '';
+      var noC = document.createElement('div');
+      noC.className = 'muted';
+      noC.style.padding = '12px';
+      noC.style.fontSize = '12.5px';
+      noC.textContent = 'No other users yet.';
+      contactsEl.appendChild(noC);
+      feedEl.textContent = '';
+      var noM = document.createElement('div');
+      noM.className = 'muted';
+      noM.style.padding = '20px';
+      noM.style.textAlign = 'center';
+      noM.textContent = 'No direct messages yet. Tap Message on a Community post or wait for other farmers to join.';
+      feedEl.appendChild(noM);
+      return;
+    }
     if (peerNameEl) peerNameEl.textContent = activePeer.name;
     if (peerRoleEl) peerRoleEl.textContent = activePeer.role;
 
@@ -3270,6 +3412,7 @@
       btn.addEventListener('click', function () {
         activeDmPeerId = c.id;
         renderPersonalChat();
+        syncDmFromServer(c.id);
       });
       contactsEl.appendChild(btn);
     });
@@ -3308,7 +3451,7 @@
       msg.appendChild(text);
       feedEl.appendChild(msg);
     });
-    feedEl.scrollTop = feedEl.scrollHeight;
+    if (!skipScrollOverride) feedEl.scrollTop = feedEl.scrollHeight;
   }
 
   function switchInfoChatMode(mode) {
@@ -3323,21 +3466,96 @@
     if (dmPanel) dmPanel.hidden = (infoChatMode !== 'personal');
   }
 
-  function openPersonalChatWith(authorName) {
-    var existing = dmContacts.find(function (c) { return c.name === authorName; });
+  function openPersonalChatWith(authorName, peerDeviceId) {
+    var lookupId = peerDeviceId || ('peer-' + authorName.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+    var existing = dmContacts.find(function (c) { return c.id === lookupId || c.name === authorName; });
     if (!existing) {
-      var newId = 'peer-' + authorName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      existing = { id: newId, name: authorName, role: 'Community Member · Online' };
+      existing = {
+        id: lookupId,
+        deviceId: peerDeviceId || null,
+        name: authorName,
+        role: peerDeviceId ? ('Farm Member · ' + peerDeviceId) : 'Community Member'
+      };
       dmContacts.unshift(existing);
     }
     activeDmPeerId = existing.id;
     switchInfoChatMode('personal');
     renderPersonalChat();
+    if (peerDeviceId) syncDmFromServer(peerDeviceId);
     var dmInput = $('#info-dm-input');
     if (dmInput) dmInput.focus();
   }
 
   function initInfoChat() {
+    syncChatNickUI();
+    var nickForm = $('#chat-nick-form');
+    var nickInput = $('#chat-nick-input');
+    var nickErr = $('#chat-nick-err');
+    var nickCancel = $('#chat-nick-cancel');
+    var nickEdit1 = $('#chat-nick-edit-btn');
+    var nickEdit2 = $('#chat-dm-nick-edit-btn');
+    var nickModal = $('#chat-nick-modal');
+
+    if (nickEdit1) nickEdit1.addEventListener('click', function () { openChatNickModal(); });
+    if (nickEdit2) nickEdit2.addEventListener('click', function () { openChatNickModal(); });
+    if (nickCancel) {
+      nickCancel.addEventListener('click', function () {
+        if (nickModal) nickModal.hidden = true;
+      });
+    }
+    var nickSave = $('#chat-nick-save');
+    if (nickForm && nickInput) {
+      nickForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var cleaned = cleanChatNickname(nickInput.value);
+        if (!cleaned) {
+          if (nickErr) {
+            nickErr.textContent = 'Please enter a nickname (2–24 characters).';
+            nickErr.hidden = false;
+          }
+          nickInput.focus();
+          return;
+        }
+        var me = getMyChatIdentity();
+        if (!me.deviceId) {
+          if (nickErr) {
+            nickErr.textContent = 'Active device license required before setting a chat nickname.';
+            nickErr.hidden = false;
+          }
+          return;
+        }
+        if (nickErr) { nickErr.hidden = true; nickErr.textContent = ''; }
+        if (nickSave) { nickSave.disabled = true; nickSave.textContent = 'Checking...'; }
+        try {
+          var res = await chatFetch('/api/chat/profile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deviceId: me.deviceId, displayName: cleaned })
+          });
+          var data = await res.json().catch(function () { return {}; });
+          if (!res.ok) {
+            if (nickErr) {
+              nickErr.textContent = data.error || 'Could not save nickname.';
+              nickErr.hidden = false;
+            }
+            nickInput.focus();
+            return;
+          }
+          try { localStorage.setItem(INFO_NICK_KEY, cleaned); } catch (err) {}
+          syncChatNickUI();
+          if (nickModal) nickModal.hidden = true;
+          toast('Nickname saved: ' + cleaned);
+        } catch (err) {
+          if (nickErr) {
+            nickErr.textContent = 'Connect to the internet to check & save your nickname.';
+            nickErr.hidden = false;
+          }
+        } finally {
+          if (nickSave) { nickSave.disabled = false; nickSave.textContent = 'Save & Continue'; }
+        }
+      });
+    }
+
     var modeBtns = document.querySelectorAll('#info-mode-tabs .chip');
 
     modeBtns.forEach(function (btn) {
@@ -3350,23 +3568,42 @@
     var dmForm = $('#info-dm-form');
     var dmInput = $('#info-dm-input');
     if (dmForm && dmInput) {
-      dmForm.addEventListener('submit', function (e) {
+      dmForm.addEventListener('submit', async function (e) {
         e.preventDefault();
         var txt = (dmInput.value || '').trim();
         if (!txt) return;
-        var now = new Date();
-        var timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        var farmName = (S.settings && S.settings.farm_name) ? S.settings.farm_name : 'My Farm';
-        if (!infoDmMessages[activeDmPeerId]) infoDmMessages[activeDmPeerId] = [];
-        infoDmMessages[activeDmPeerId].push({
-          author: farmName + ' (You)',
-          text: txt,
-          time: timeStr,
-          mine: true
-        });
-        try { localStorage.setItem(INFO_DM_KEY, JSON.stringify(infoDmMessages)); } catch (err) {}
+        var me = getMyChatIdentity();
+        if (!me.name) {
+          openChatNickModal();
+          return;
+        }
+        var peerId = activeDmPeerId;
+        if (!me.deviceId || !/^CRAB-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(peerId)) {
+          toast('Select a farm member to message');
+          return;
+        }
         dmInput.value = '';
-        renderPersonalChat();
+
+        try {
+          var res = await chatFetch('/api/chat/dm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fromDeviceId: me.deviceId,
+              toDeviceId: peerId,
+              fromName: me.name,
+              text: txt
+            })
+          });
+          var data = await res.json().catch(function () { return {}; });
+          if (!res.ok) {
+            toast(data.error || 'Could not send message');
+            return;
+          }
+          await syncDmFromServer(peerId);
+        } catch (err) {
+          toast('Offline — could not send message');
+        }
       });
     }
     var filters = document.querySelectorAll('#info-chat-filters .chip');
@@ -3384,25 +3621,38 @@
     var input = $('#info-chat-input');
     var topicSel = $('#info-chat-topic');
     if (form && input) {
-      form.addEventListener('submit', function (e) {
+      form.addEventListener('submit', async function (e) {
         e.preventDefault();
         var txt = (input.value || '').trim();
         if (!txt) return;
         var topic = topicSel ? topicSel.value : 'General';
-        var now = new Date();
-        var timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        var farmName = (S.settings && S.settings.farm_name) ? S.settings.farm_name : 'My Farm';
-        infoChatMessages.push({
-          id: Date.now(),
-          author: farmName + ' (You)',
-          topic: topic,
-          text: txt,
-          time: timeStr,
-          mine: true
-        });
-        try { localStorage.setItem(INFO_CHAT_KEY, JSON.stringify(infoChatMessages)); } catch (err) {}
+        var me = getMyChatIdentity();
+        if (!me.name) {
+          openChatNickModal();
+          return;
+        }
         input.value = '';
-        renderInfoChat();
+
+        try {
+          var res = await chatFetch('/api/chat/community', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              deviceId: me.deviceId,
+              authorName: me.name,
+              topic: topic,
+              text: txt
+            })
+          });
+          var data = await res.json().catch(function () { return {}; });
+          if (!res.ok) {
+            toast(data.error || 'Could not post message');
+            return;
+          }
+          await syncCommunityFromServer();
+        } catch (err) {
+          toast('Offline — connect to internet to post in Community Chat');
+        }
       });
     }
   }
@@ -3557,8 +3807,13 @@
     else if (S.tab === 'inventory') renderInventoryTable();
     else if (S.tab === 'harvest') renderHarvestTable();
     else if (S.tab === 'monitor') renderMonitor();
-    else if (S.tab === 'info') renderInfoChat();
+    else if (S.tab === 'info') {
+      renderInfoChat();
+      startChatPolling();
+      if (!getChatNickname()) openChatNickModal();
+    }
     else if (S.tab === 'parameters') renderParameters();
+    if (S.tab !== 'info') stopChatPolling();
   }
 
   /* ---------- Data Loader ---------- */

@@ -455,6 +455,9 @@
               <option value="Feeding">Feeding</option>
               <option value="General">General</option>
             </select>
+            <button type="button" class="chat-nick-pill" id="chat-nick-edit-btn" title="Change chat nickname">
+              <span id="chat-nick-label">Set nickname</span> ✎
+            </button>
           </div>
           <div class="mob-send-row">
             <input type="text" class="info-chat-input" id="info-chat-input" placeholder="Ask the community..." autocomplete="off">
@@ -475,10 +478,15 @@
         <div class="info-dm-main">
           <div class="info-dm-header">
             <div>
-              <strong id="info-dm-peer-name">Dr. Nair (Aquaculture Vet)</strong>
-              <div class="muted" id="info-dm-peer-role" style="font-size:12px">Medicine &amp; Disease Specialist · Online</div>
+              <strong id="info-dm-peer-name">Select a member</strong>
+              <div class="muted" id="info-dm-peer-role" style="font-size:12px">Direct messages appear here once members join</div>
             </div>
-            <span class="control-status-pill active">Private Chat</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+              <button type="button" class="chat-nick-pill" id="chat-dm-nick-edit-btn" title="Change chat nickname">
+                <span id="chat-dm-nick-label">Set nickname</span> ✎
+              </button>
+              <span class="control-status-pill active">Private Chat</span>
+            </div>
           </div>
           <div class="info-chat-feed" id="info-dm-feed" aria-live="polite"></div>
           <form class="info-chat-composer" id="info-dm-form">
@@ -971,6 +979,25 @@
       <button type="button" class="btn primary full-w" id="upd-download-btn">Update Now</button>
       <button type="button" class="btn full-w" id="upd-later-btn">Later</button>
     </div>
+  </div>
+</div>
+
+<!-- CHAT NICKNAME MODAL (Mandatory before chatting) -->
+<div class="modal" id="chat-nick-modal" hidden style="z-index:120">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="chat-nick-title">
+    <h2 id="chat-nick-title">Choose a chat nickname</h2>
+    <p class="muted" style="margin:0;font-size:13px">Other farmers will see this name in Community and Personal Chat. A nickname is required before chatting.</p>
+    <form id="chat-nick-form" novalidate style="display:flex;flex-direction:column;gap:10px;margin-top:4px">
+      <div class="field full">
+        <label class="lbl" for="chat-nick-input">Nickname <small>(2–24 characters)</small></label>
+        <input id="chat-nick-input" type="text" maxlength="24" autocomplete="off" placeholder="e.g. Bharath · Kochi">
+      </div>
+      <p id="chat-nick-err" hidden style="margin:0;font-size:12.5px;color:#dc2626;font-weight:600"></p>
+      <div class="actions">
+        <button type="button" class="btn" id="chat-nick-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="chat-nick-save">Save &amp; Continue</button>
+      </div>
+    </form>
   </div>
 </div>
 

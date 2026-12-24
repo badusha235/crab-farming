@@ -2944,6 +2944,44 @@ body.theme-night #h-stats .stat .v {
   display: contents;
 }
 
+.chat-nick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-nick-pill:hover {
+  background: #e2e8f0;
+}
+
+body.theme-night .chat-nick-pill {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+@media (max-width: 768px) {
+  .mob-postin-row .chat-nick-pill {
+    margin-left: auto;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    max-width: 140px;
+  }
+}
+
 /* =========================================================
    MOBILE-ONLY CHAT REVAMP (farm-offline-app, <= 768px)
    Desktop layout remains completely untouched.
