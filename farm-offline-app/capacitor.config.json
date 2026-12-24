@@ -1,6 +1,6 @@
 {
   "appId": "com.crabfarm.offline",
-  "appName": "Crab Box Register Offline",
+  "appName": "Crab Farm",
   "webDir": "www",
   "server": {
     "androidScheme": "https",

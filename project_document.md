@@ -281,6 +281,8 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-24**: Renamed user-facing display name in `farm-offline-app/` to **`Crab Farm`** (`strings.xml`, `capacitor.config.json`, `www/index.html`, `www/js/app.js`). Internal package ID `com.crabfarm.offline` kept untouched.
+- **2026-12-24**: Hardened **Export Backup** in `farm-offline-app/www/js/app.js` with timestamped filenames (`CrabFarm/crab-farm-backup-YYYY-MM-DD_HHMMSS.json`) and automatic fallback (`DOCUMENTS` → `EXTERNAL` → `DATA`) to prevent Android Scoped Storage / file-collision errors.
 - **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 3` (`versionName: "1.3"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).
 - **2026-12-24**: Revamped the mobile **Chat** screen (`@media (max-width: 768px)`) in `farm-offline-app/` (`www/index.html`, `www/css/style.css`) to match the mockup: overlapping `Community / Personal` segmented toggle inside the dark navy header, scrollbar-free topic filter pills, rounded white message cards, and sticky bottom composer with `Post in` topic dropdown pill, rounded input, and circular burnt-orange paper-plane **Send** button. Desktop layout untouched.
 - **2026-12-24**: Added **50-box range selector** dropdown (`#box-range`: `Boxes 1–50`, `Boxes 51–100`, …) next to **Find box no.** in `farm-offline-app/` (auto-shown when `box_count > 50`; searching ignores the range).

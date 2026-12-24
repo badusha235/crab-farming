@@ -267,7 +267,7 @@
   /* ---------- Sync and Header ---------- */
   function renderHeader() {
     var logoUrl = (S.settings && S.settings.logo_url) ? S.settings.logo_url : '';
-    document.title = 'Crab Box Register';
+    document.title = 'Crab Farm';
 
     var hLogo = $('#header-logo');
     if (hLogo) {
@@ -3484,7 +3484,7 @@
 
     try {
       var updated = await window.CrabApi.updateSettings({
-        app_title: 'Crab Box Register',
+        app_title: 'Crab Farm',
         farm_name: '',
         logo_url: S.draftLogoUrl || '',
         box_count: count,
@@ -4148,14 +4148,27 @@
     var fsPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
     var isNative = window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform();
     if (isNative && fsPlugin && typeof fsPlugin.writeFile === 'function') {
-      await fsPlugin.writeFile({
-        path: filename,
-        data: content,
-        directory: 'DOCUMENTS',
-        encoding: 'utf8',
-        recursive: true
-      });
-      return 'Documents/' + filename;
+      var attempts = [
+        { dir: 'DOCUMENTS', path: 'CrabFarm/' + filename, label: 'Documents/CrabFarm/' + filename },
+        { dir: 'EXTERNAL', path: filename, label: 'App Storage/' + filename },
+        { dir: 'DATA', path: filename, label: 'Internal Storage/' + filename }
+      ];
+      var lastErr = null;
+      for (var i = 0; i < attempts.length; i++) {
+        try {
+          await fsPlugin.writeFile({
+            path: attempts[i].path,
+            data: content,
+            directory: attempts[i].dir,
+            encoding: 'utf8',
+            recursive: true
+          });
+          return attempts[i].label;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      throw lastErr || new Error('Could not write backup file');
     }
     var blob = new Blob([content], { type: mimeType || 'application/json;charset=utf-8' });
     var url = URL.createObjectURL(blob);
@@ -4174,11 +4187,14 @@
   async function downloadJsonBackup() {
     try {
       var json = await window.CrabApi.exportBackupJson();
-      var fname = 'crab-farm-backup-' + today() + '.json';
+      var d = new Date();
+      function pad(n) { return (n < 10 ? '0' : '') + n; }
+      var stamp = today() + '_' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+      var fname = 'crab-farm-backup-' + stamp + '.json';
       var savedTo = await downloadText(fname, json, 'application/json');
       toast('Backup saved: ' + savedTo);
     } catch (err) {
-      toast('Backup failed: ' + err.message);
+      toast('Backup failed: ' + (err && err.message ? err.message : String(err)));
     }
   }
 
