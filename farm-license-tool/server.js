@@ -1,4 +1,5 @@
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -8,6 +9,9 @@ const PORT = parseInt(process.env.PORT, 10) || 4545;
 const HOST = process.env.HOST || '0.0.0.0';
 const ADMIN_USER = process.env.ADMIN_USER || 'admin';
 const ADMIN_PASS = process.env.ADMIN_PASS || 'admin123';
+const CHAT_SERVER_BASE = String(process.env.CHAT_SERVER_BASE || 'http://127.0.0.1:4550').replace(/\/+$/, '');
+const CHAT_ADMIN_USER = process.env.CHAT_ADMIN_USER || ADMIN_USER;
+const CHAT_ADMIN_PASS = process.env.CHAT_ADMIN_PASS || ADMIN_PASS;
 const SESSION_COOKIE = 'farm_lic_session';
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const sessions = new Map();
@@ -668,6 +672,9 @@ const HTML = `<!doctype html>
         <button class="nav-btn" data-view="updates" onclick="switchView('updates')">
           <span class="ico">🚀</span><span>App Updates</span>
         </button>
+        <button class="nav-btn" data-view="chat" onclick="switchView('chat')">
+          <span class="ico">💬</span><span>Chat Control</span>
+        </button>
       </nav>
 
       <div class="sidebar-foot">
@@ -881,6 +888,66 @@ const HTML = `<!doctype html>
             </div>
           </div>
         </section>
+
+        <!-- CHAT CONTROL VIEW -->
+        <section class="view" id="view-chat">
+          <div class="kpi-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:18px">
+            <div class="kpi">
+              <div class="kpi-label">Community Messages</div>
+              <div class="kpi-val" id="chat-kpi-comm">–</div>
+              <div class="kpi-sub">Public messages stored</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Personal DMs</div>
+              <div class="kpi-val" id="chat-kpi-dm">–</div>
+              <div class="kpi-sub">Private messages stored</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi-label">Chat Members</div>
+              <div class="kpi-val" id="chat-kpi-members">–</div>
+              <div class="kpi-sub">Registered nicknames</div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:18px">
+            <div class="card-head">
+              <div>
+                <h2>Community Chat Messages</h2>
+                <p>Latest public messages from <code>farm-chat-server</code>. Delete spam or clear all.</p>
+              </div>
+              <div class="btn-row" style="margin:0">
+                <button class="btn ghost sm" onclick="loadChatOverview()">↻ Refresh</button>
+                <button class="btn danger sm" onclick="clearChatCommunity()">Clear All Community</button>
+                <button class="btn danger sm" onclick="clearChatDms()">Clear All DMs</button>
+              </div>
+            </div>
+            <div id="chat-msg-wrap" class="table-wrap"><div class="empty-state">Loading chat data...</div></div>
+            <div id="chat-msg-pager" class="pager" hidden>
+              <span class="pager-info" id="cm-pager-info">Page 1 of 1</span>
+              <div class="pager-btns">
+                <button class="btn ghost sm" id="cm-prev" onclick="changeCmPage(-1)">← Previous</button>
+                <button class="btn ghost sm" id="cm-next" onclick="changeCmPage(1)">Next →</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div>
+                <h2>Chat Members</h2>
+                <p>Mute or unmute any device from posting in Community or Personal Chat.</p>
+              </div>
+            </div>
+            <div id="chat-mem-wrap" class="table-wrap"><div class="empty-state">Loading members...</div></div>
+            <div id="chat-mem-pager" class="pager" hidden>
+              <span class="pager-info" id="cu-pager-info">Page 1 of 1</span>
+              <div class="pager-btns">
+                <button class="btn ghost sm" id="cu-prev" onclick="changeCuPage(-1)">← Previous</button>
+                <button class="btn ghost sm" id="cu-next" onclick="changeCuPage(1)">Next →</button>
+              </div>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -1025,7 +1092,8 @@ const HTML = `<!doctype html>
     var VIEW_META = {
       dashboard: { title: 'Dashboard', sub: 'Overview of client licenses and app releases.' },
       clients: { title: 'Clients', sub: 'Search, renew, block, or copy codes for registered devices.' },
-      updates: { title: 'App Updates', sub: 'Publish APK releases and review version history.' }
+      updates: { title: 'App Updates', sub: 'Publish APK releases and review version history.' },
+      chat: { title: 'Chat Control', sub: 'Moderate community messages, mute users, or clear chat history.' }
     };
 
     function esc(s) {
@@ -1066,6 +1134,7 @@ const HTML = `<!doctype html>
       document.getElementById('page-title').textContent = meta.title;
       document.getElementById('page-sub').textContent = meta.sub;
       toggleSidebar(false);
+      if (name === 'chat') loadChatOverview();
     }
 
     function formatExpiry(iso) {
@@ -1730,7 +1799,166 @@ const HTML = `<!doctype html>
       loadClients();
       loadVersion();
       loadVersionHistory();
+      if (document.getElementById('view-chat').classList.contains('active')) loadChatOverview();
       toast('Refreshed', 'ok');
+    }
+
+    var chatOverviewCache = { community: [], members: [] };
+    var cmPage = 1;
+    var cuPage = 1;
+    var CHAT_PAGE_SIZE = 5;
+
+    async function loadChatOverview() {
+      var msgWrap = document.getElementById('chat-msg-wrap');
+      var memWrap = document.getElementById('chat-mem-wrap');
+      try {
+        var res = await fetch('/api/chat-admin/overview');
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Chat server unreachable');
+        chatOverviewCache = data;
+        document.getElementById('chat-kpi-comm').textContent = data.stats ? data.stats.community : 0;
+        document.getElementById('chat-kpi-dm').textContent = data.stats ? data.stats.dm : 0;
+        document.getElementById('chat-kpi-members').textContent = data.stats ? data.stats.members : 0;
+        renderChatMessages();
+        renderChatMembers();
+      } catch (e) {
+        if (msgWrap) msgWrap.innerHTML = '<div class="empty-state">' + esc(e.message || 'Could not reach chat server') + '</div>';
+        if (memWrap) memWrap.innerHTML = '<div class="empty-state">–</div>';
+        document.getElementById('chat-msg-pager').hidden = true;
+        document.getElementById('chat-mem-pager').hidden = true;
+      }
+    }
+
+    function changeCmPage(delta) {
+      cmPage += delta;
+      renderChatMessages();
+    }
+
+    function changeCuPage(delta) {
+      cuPage += delta;
+      renderChatMembers();
+    }
+
+    function renderChatMessages() {
+      var wrap = document.getElementById('chat-msg-wrap');
+      var pager = document.getElementById('chat-msg-pager');
+      var list = chatOverviewCache.community || [];
+      if (!list.length) {
+        wrap.innerHTML = '<div class="empty-state">No community messages yet.</div>';
+        pager.hidden = true;
+        return;
+      }
+      var totalPages = Math.max(1, Math.ceil(list.length / CHAT_PAGE_SIZE));
+      if (cmPage > totalPages) cmPage = totalPages;
+      if (cmPage < 1) cmPage = 1;
+      var start = (cmPage - 1) * CHAT_PAGE_SIZE;
+      var pageRows = list.slice(start, start + CHAT_PAGE_SIZE);
+
+      var rows = pageRows.map(function(m) {
+        return '<tr>' +
+          '<td><strong>' + esc(m.authorName || m.deviceId) + '</strong><br><span class="mono" style="font-size:11px;color:var(--muted)">' + esc(m.deviceId) + '</span></td>' +
+          '<td><span class="pill info">' + esc(m.topic || 'General') + '</span></td>' +
+          '<td style="max-width:340px;white-space:normal">' + esc(m.text) + '</td>' +
+          '<td>' + esc(formatExpiry(m.createdAt)) + '</td>' +
+          '<td><button class="btn danger sm" onclick="deleteChatMsg(' + Number(m.id) + ')">Delete</button></td>' +
+        '</tr>';
+      }).join('');
+      wrap.innerHTML = '<table><thead><tr><th>Author</th><th>Topic</th><th>Message</th><th>Sent</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table>';
+      pager.hidden = false;
+      document.getElementById('cm-pager-info').textContent = 'Page ' + cmPage + ' of ' + totalPages + ' · ' + list.length + ' messages';
+      document.getElementById('cm-prev').disabled = cmPage <= 1;
+      document.getElementById('cm-next').disabled = cmPage >= totalPages;
+    }
+
+    function renderChatMembers() {
+      var wrap = document.getElementById('chat-mem-wrap');
+      var pager = document.getElementById('chat-mem-pager');
+      var list = chatOverviewCache.members || [];
+      if (!list.length) {
+        wrap.innerHTML = '<div class="empty-state">No chat members yet.</div>';
+        pager.hidden = true;
+        return;
+      }
+      var totalPages = Math.max(1, Math.ceil(list.length / CHAT_PAGE_SIZE));
+      if (cuPage > totalPages) cuPage = totalPages;
+      if (cuPage < 1) cuPage = 1;
+      var start = (cuPage - 1) * CHAT_PAGE_SIZE;
+      var pageRows = list.slice(start, start + CHAT_PAGE_SIZE);
+
+      var rows = pageRows.map(function(m) {
+        var isMuted = !!m.muted;
+        var pill = isMuted ? '<span class="pill bad">Muted</span>' : '<span class="pill ok">Active</span>';
+        var btn = isMuted
+          ? '<button class="btn ghost sm" data-id="' + esc(m.deviceId) + '" onclick="toggleMuteMember(this.dataset.id, false)">Unmute</button>'
+          : '<button class="btn danger sm" data-id="' + esc(m.deviceId) + '" onclick="toggleMuteMember(this.dataset.id, true)">Mute</button>';
+        return '<tr>' +
+          '<td><strong>' + esc(m.displayName || m.deviceId) + '</strong></td>' +
+          '<td class="mono">' + esc(m.deviceId) + '</td>' +
+          '<td>' + esc(formatExpiry(m.lastSeenAt)) + '</td>' +
+          '<td>' + pill + '</td>' +
+          '<td>' + btn + '</td>' +
+        '</tr>';
+      }).join('');
+      wrap.innerHTML = '<table><thead><tr><th>Nickname</th><th>Device ID</th><th>Last Seen</th><th>Status</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table>';
+      pager.hidden = false;
+      document.getElementById('cu-pager-info').textContent = 'Page ' + cuPage + ' of ' + totalPages + ' · ' + list.length + ' members';
+      document.getElementById('cu-prev').disabled = cuPage <= 1;
+      document.getElementById('cu-next').disabled = cuPage >= totalPages;
+    }
+
+    async function deleteChatMsg(id) {
+      if (!confirm('Delete this community message?')) return;
+      try {
+        var res = await fetch('/api/chat-admin/community/' + id, { method: 'DELETE' });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Delete failed');
+        toast('Message deleted', 'ok');
+        loadChatOverview();
+      } catch (e) {
+        toast(e.message || 'Delete failed', 'err');
+      }
+    }
+
+    async function clearChatCommunity() {
+      if (!confirm('Clear ALL Community Chat messages? This cannot be undone.')) return;
+      try {
+        var res = await fetch('/api/chat-admin/community/clear', { method: 'DELETE' });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Clear failed');
+        toast('Cleared ' + (data.cleared || 0) + ' community messages', 'ok');
+        loadChatOverview();
+      } catch (e) {
+        toast(e.message || 'Clear failed', 'err');
+      }
+    }
+
+    async function clearChatDms() {
+      if (!confirm('Clear ALL Personal Chat DMs? This cannot be undone.')) return;
+      try {
+        var res = await fetch('/api/chat-admin/dm/clear', { method: 'DELETE' });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Clear failed');
+        toast('Cleared ' + (data.cleared || 0) + ' personal DMs', 'ok');
+        loadChatOverview();
+      } catch (e) {
+        toast(e.message || 'Clear failed', 'err');
+      }
+    }
+
+    async function toggleMuteMember(deviceId, mute) {
+      try {
+        var res = await fetch('/api/chat-admin/mute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceId: deviceId, muted: !!mute })
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Action failed');
+        toast((mute ? 'Muted ' : 'Unmuted ') + deviceId, 'ok');
+        loadChatOverview();
+      } catch (e) {
+        toast(e.message || 'Action failed', 'err');
+      }
     }
 
     document.getElementById('host-label').textContent = location.host || '127.0.0.1:4545';
@@ -1990,6 +2218,51 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+
+  // Proxy Chat Control admin calls to farm-chat-server
+  if (urlPath.startsWith('/api/chat-admin/')) {
+    const targetPath = '/api/admin/' + urlPath.slice('/api/chat-admin/'.length);
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      const targetUrl = new URL(CHAT_SERVER_BASE + targetPath);
+      const client = targetUrl.protocol === 'https:' ? https : http;
+      const authHeader = 'Basic ' + Buffer.from(CHAT_ADMIN_USER + ':' + CHAT_ADMIN_PASS).toString('base64');
+      const headers = { Authorization: authHeader };
+      if (body) {
+        headers['Content-Type'] = 'application/json';
+        headers['Content-Length'] = Buffer.byteLength(body);
+      }
+      const proxyReq = client.request({
+        hostname: targetUrl.hostname,
+        port: targetUrl.port || (targetUrl.protocol === 'https:' ? 443 : 80),
+        path: targetUrl.pathname + targetUrl.search,
+        method: req.method,
+        headers,
+        timeout: 5000
+      }, proxyRes => {
+        let out = '';
+        proxyRes.on('data', c => out += c);
+        proxyRes.on('end', () => {
+          res.writeHead(proxyRes.statusCode || 502, { 'Content-Type': 'application/json' });
+          res.end(out || '{}');
+        });
+      });
+      proxyReq.on('error', () => {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Chat server unreachable at ' + CHAT_SERVER_BASE }));
+      });
+      proxyReq.on('timeout', () => {
+        proxyReq.destroy();
+        res.writeHead(504, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Chat server timeout' }));
+      });
+      if (body) proxyReq.write(body);
+      proxyReq.end();
+    });
+    return;
+  }
+
   res.writeHead(404);
   res.end('Not found');
 });

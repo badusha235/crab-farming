@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-24**: Added **Chat Control** admin tab in `farm-license-tool/server.js` (proxied `/api/chat-admin/*` → `CHAT_SERVER_BASE` with 5-row paginated Community Messages & Chat Members tables, Delete message, Mute/Unmute member, Clear All Community, Clear All DMs) and corresponding admin endpoints (`GET /api/admin/overview`, `DELETE /api/admin/community/clear`, `DELETE /api/admin/dm/clear`) in `farm-chat-server/server.js`.
 - **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 5` (`versionName: "1.5"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).
 - **2026-12-24**: Removed remaining Personal Chat placeholder text (`Dr. Nair (Aquaculture Vet)`) from `farm-offline-app/www/index.html` and removed the sample-contact local DM fallback from `farm-offline-app/www/js/app.js`.
 - **2026-12-24**: Updated `#chat-nick-modal` cancel behavior in `farm-offline-app/www/js/app.js` so cancelling keeps the user on the Chat page (still blocking message sending until a nickname is set).

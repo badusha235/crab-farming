@@ -353,6 +353,36 @@ const server = http.createServer(async (req, res) => {
   if (urlPath.startsWith('/api/admin/')) {
     if (!isAdmin(req)) return sendJson(res, 401, { error: 'Admin authentication required' });
 
+    if (req.method === 'GET' && urlPath === '/api/admin/overview') {
+      const members = Object.values(db.members)
+        .slice()
+        .sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
+      const community = db.community.slice().reverse().slice(0, 200);
+      return sendJson(res, 200, {
+        stats: {
+          community: db.community.length,
+          dm: db.dm.length,
+          members: members.length
+        },
+        members,
+        community
+      });
+    }
+
+    if (req.method === 'DELETE' && urlPath === '/api/admin/community/clear') {
+      const cleared = db.community.length;
+      db.community = [];
+      scheduleSave();
+      return sendJson(res, 200, { ok: true, cleared });
+    }
+
+    if (req.method === 'DELETE' && urlPath === '/api/admin/dm/clear') {
+      const cleared = db.dm.length;
+      db.dm = [];
+      scheduleSave();
+      return sendJson(res, 200, { ok: true, cleared });
+    }
+
     const delMatch = urlPath.match(/^\/api\/admin\/community\/(\d+)$/);
     if (req.method === 'DELETE' && delMatch) {
       const id = parseInt(delMatch[1], 10);
