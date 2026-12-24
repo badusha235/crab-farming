@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 5` (`versionName: "1.5"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).
 - **2026-12-24**: Removed remaining Personal Chat placeholder text (`Dr. Nair (Aquaculture Vet)`) from `farm-offline-app/www/index.html` and removed the sample-contact local DM fallback from `farm-offline-app/www/js/app.js`.
 - **2026-12-24**: Updated `#chat-nick-modal` cancel behavior in `farm-offline-app/www/js/app.js` so cancelling keeps the user on the Chat page (still blocking message sending until a nickname is set).
 - **2026-12-24**: Made chat nickname **mandatory & unique** (case-insensitive) before chatting in both `farm-offline-app/` (`#chat-nick-modal`, `crab_chat_nickname_v1`, verifies uniqueness online via `POST /api/chat/profile`, editable nickname pill in Community & Personal Chat) and `farm-chat-server/server.js` (requires `2–24` char unique nickname on `/api/chat/profile`, `/api/chat/community`, and `/api/chat/dm`; `deviceId` remains used for license validation).
