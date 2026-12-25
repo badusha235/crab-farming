@@ -19,7 +19,7 @@
     'Other'
   ];
 
-  var TABS = ['inventory', 'boxes', 'harvest', 'monitor', 'info', 'parameters'];
+  var TABS = ['dashboard', 'inventory', 'boxes', 'harvest', 'monitor', 'info', 'parameters'];
   var COLORS = ['#1B7F9E', '#C8361F', '#4C8A25', '#8A5CC2', '#C98A00', '#4B5D67'];
   var RANGES = [['24 hours', 864e5], ['7 days', 7 * 864e5], ['30 days', 30 * 864e5]];
 
@@ -30,10 +30,13 @@
     deliveries: [],
     harvests: [],    // list of harvests
     profits: [],     // profit by batch
+    deadLogs: [],    // permanent dead crab history
     readings: [],    // monitor readings
+    dashRange: 'all',// Dashboard period filter: 7d, 30d, 6m, all
     settings: { farm_name: 'Vertical Crab Farm Kochi', box_count: 40, box_format: '', box_format_mode: 'same_prefix', box_group_size: 50, temp_min: 26, temp_max: 32, ph_min: 7.5, ph_max: 8.5 },
     species: DEFAULT_SPECIES.slice(),
     tab: 'boxes',    // Open on Boxes!
+    lastTab: 'boxes',// Remember previous tab before opening Params
     filter: 'all',   // Box filter: all, growing, molting, empty, harvest, dead
     q: '',           // Box search query
     iFilter: 'stock',// Inventory filter: stock, moved
@@ -992,6 +995,7 @@
     try {
       var saved = await window.CrabApi.saveBox(d.box_no, d);
       S.boxes[d.box_no] = saved;
+      if (window.CrabApi.getDeadLogs) S.deadLogs = await window.CrabApi.getDeadLogs().catch(function () { return S.deadLogs; });
       closeBoxSheet();
       renderAll();
       toast('Box ' + fmtBoxNo(d.box_no) + ' saved');
@@ -1021,6 +1025,7 @@
     try {
       await window.CrabApi.deleteBox(num);
       delete S.boxes[num];
+      if (window.CrabApi.getDeadLogs) S.deadLogs = await window.CrabApi.getDeadLogs().catch(function () { return S.deadLogs; });
       closeBoxSheet();
       renderAll();
       toast('Box ' + fmtBoxNo(num) + ' is now empty');
@@ -4443,8 +4448,409 @@
   }
 
   /* ---------- Global Routing and Render ---------- */
+
+  /* ---------- Dashboard View (Charts & Mortality Analytics) ---------- */
+  function dashEsc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function dashCutoffYmd(range) {
+    if (!range || range === 'all') return '';
+    var days = range === '7d' ? 6 : (range === '30d' ? 29 : 182);
+    return ymdOf(new Date(Date.now() - days * 864e5));
+  }
+
+  function dashFmtShortMoney(v) {
+    var abs = Math.abs(v || 0);
+    var sign = v < 0 ? '-' : '';
+    if (abs >= 100000) return sign + '₹' + (abs / 100000).toFixed(1).replace(/\.0$/, '') + 'L';
+    if (abs >= 1000) return sign + '₹' + (abs / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    return sign + '₹' + Math.round(abs);
+  }
+
+  function dashBucketLabel(key, byMonth) {
+    if (!key) return '';
+    if (byMonth) {
+      var p = key.split('-').map(Number);
+      if (p.length >= 2 && !isNaN(p[0])) {
+        return new Date(p[0], p[1] - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+      }
+      return key;
+    }
+    var d = key.split('-').map(Number);
+    if (d.length >= 3 && !isNaN(d[0])) {
+      return new Date(d[0], d[1] - 1, d[2]).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    }
+    return key;
+  }
+
+  function dashShouldUseMonthly(dates, range) {
+    if (range === '7d' || range === '30d') return false;
+    var months = {};
+    dates.forEach(function (d) { if (d) months[String(d).slice(0, 7)] = true; });
+    return Object.keys(months).length > 1;
+  }
+
+  function renderDashboard() {
+    var range = S.dashRange || 'all';
+    var cutoff = dashCutoffYmd(range);
+
+    document.querySelectorAll('#dash-range-chips button[data-dash-range]').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', btn.getAttribute('data-dash-range') === range ? 'true' : 'false');
+    });
+
+    var filteredProfits = (S.profits || []).filter(function (r) {
+      var d = String(r.harvest_date || '').slice(0, 10);
+      return !cutoff || (d && d >= cutoff);
+    });
+
+    var filteredHarvests = (S.harvests || []).filter(function (h) {
+      var d = String(h.harvest_date || '').slice(0, 10);
+      return !cutoff || (d && d >= cutoff);
+    });
+
+    var filteredDead = (S.deadLogs || []).filter(function (dl) {
+      var d = String(dl.dead_date || dl.stock_date || '').slice(0, 10);
+      return !cutoff || !d || d >= cutoff;
+    }).slice().sort(function (a, b) {
+      return String(b.dead_date || '').localeCompare(String(a.dead_date || '')) || ((b.id || 0) - (a.id || 0));
+    });
+
+    var filteredInv = (S.inventory || []).filter(function (c) {
+      var d = String(c.date || '').slice(0, 10);
+      return !cutoff || !d || d >= cutoff;
+    });
+
+    var totalRev = 0, totalCost = 0, totalProfit = 0;
+    filteredProfits.forEach(function (r) {
+      var sp = r.selling_price || 0;
+      var bp = r.buying_price || 0;
+      var pr = (r.profit !== null && r.profit !== undefined) ? r.profit : (sp - bp);
+      totalRev += sp;
+      totalCost += bp;
+      totalProfit += pr;
+    });
+
+    var deadCount = filteredDead.length;
+    var deadLoss = 0;
+    filteredDead.forEach(function (dl) {
+      if (typeof dl.cost === 'number' && !isNaN(dl.cost)) deadLoss += dl.cost;
+    });
+
+    var activeInBoxes = Object.keys(S.boxes || {}).filter(function (k) {
+      var b = S.boxes[k];
+      return b && b.status !== 'empty' && b.status !== 'dead';
+    }).length;
+    var inStockCount = (S.inventory || []).filter(function (c) { return c.status === 'stock'; }).length;
+    var survivedPool = activeInBoxes + inStockCount + filteredProfits.length;
+    var totalOutcome = survivedPool + deadCount;
+    var survivalPct = totalOutcome > 0 ? Math.round((survivedPool / totalOutcome) * 100) : 100;
+    var survivalStr = totalOutcome > 0 ? (survivalPct + '%') : '–';
+    var marginSub = totalRev > 0 ? (Math.round((totalProfit / totalRev) * 100) + '% margin') : '';
+
+    strip('#dash-stats', [
+      ['Revenue', fmtMoney(totalRev), ''],
+      ['Net profit', fmtMoney(totalProfit), marginSub],
+      ['Dead crabs', deadCount, ''],
+      ['Mortality loss', fmtMoney(deadLoss), ''],
+      ['Survival rate', survivalStr, '']
+    ]);
+
+    var dMob = $('#dash-stats-mob');
+    if (dMob) {
+      dMob.innerHTML =
+        '<div class="msc-grid">' +
+          '<div class="msc-m"><span class="mv">' + dashEsc(fmtMoney(totalRev)) + '</span><span class="mk">Revenue</span></div>' +
+          '<div class="msc-m"><span class="mv">' + dashEsc(fmtMoney(totalProfit)) + '</span><span class="mk">Net profit</span></div>' +
+          '<div class="msc-m"><span class="mv">' + deadCount + '</span><span class="mk">Dead crabs</span></div>' +
+        '</div>' +
+        '<div class="msc-foot">' +
+          '<span>Mortality loss <strong>' + dashEsc(fmtMoney(deadLoss)) + '</strong></span>' +
+          '<span>Survival <strong>' + dashEsc(survivalStr) + '</strong></span>' +
+        '</div>';
+    }
+
+    var revSub = $('#dash-rev-sub');
+    if (revSub) {
+      revSub.textContent = filteredProfits.length
+        ? (filteredProfits.length + ' harvested crab' + (filteredProfits.length === 1 ? '' : 's') + ' · Cost ' + fmtMoney(totalCost))
+        : 'Harvest sales vs. crab cost';
+    }
+
+    // 1. Revenue, Cost & Net Profit Grouped Bar Chart (Pure SVG)
+    var revBox = $('#dash-rev-chart');
+    if (revBox) {
+      var revDates = filteredProfits.map(function (r) { return String(r.harvest_date || '').slice(0, 10); }).filter(Boolean);
+      var useMonthlyRev = dashShouldUseMonthly(revDates, range);
+      var revBucketsMap = {};
+      filteredProfits.forEach(function (r) {
+        var d = String(r.harvest_date || '').slice(0, 10);
+        if (!d) return;
+        var k = useMonthlyRev ? d.slice(0, 7) : d;
+        if (!revBucketsMap[k]) revBucketsMap[k] = { key: k, rev: 0, cost: 0, profit: 0 };
+        var sp = r.selling_price || 0;
+        var bp = r.buying_price || 0;
+        var pr = (r.profit !== null && r.profit !== undefined) ? r.profit : (sp - bp);
+        revBucketsMap[k].rev += sp;
+        revBucketsMap[k].cost += bp;
+        revBucketsMap[k].profit += pr;
+      });
+      var revSeries = Object.keys(revBucketsMap).sort().slice(-8).map(function (k) { return revBucketsMap[k]; });
+
+      if (!revSeries.length) {
+        revBox.innerHTML = '<div class="dash-empty">No harvest revenue data recorded in this period yet.</div>';
+      } else {
+        var maxVal = 1;
+        revSeries.forEach(function (b) {
+          maxVal = Math.max(maxVal, b.rev, b.cost, Math.abs(b.profit));
+        });
+        var svgW = Math.max(520, revSeries.length * 76 + 70);
+        var svgH = 205;
+        var padL = 52, padR = 14, padT = 16, padB = 34;
+        var plotW = svgW - padL - padR;
+        var plotH = svgH - padT - padB;
+        var baseY = padT + plotH;
+        var groupW = plotW / revSeries.length;
+        var barW = Math.min(18, Math.max(8, Math.floor((groupW - 14) / 3)));
+
+        var svgParts = ['<svg viewBox="0 0 ' + svgW + ' ' + svgH + '" role="img" aria-label="Revenue cost and net profit chart">'];
+        [0, 0.5, 1].forEach(function (t) {
+          var y = Math.round((baseY - t * plotH) * 10) / 10;
+          var tickVal = maxVal * t;
+          svgParts.push('<line x1="' + padL + '" y1="' + y + '" x2="' + (svgW - padR) + '" y2="' + y + '" stroke="rgba(148,163,184,0.28)" stroke-dasharray="' + (t === 0 ? '' : '3 3') + '"/>');
+          svgParts.push('<text x="' + (padL - 6) + '" y="' + (y + 3) + '" text-anchor="end" font-size="10" fill="#64748b">' + dashEsc(dashFmtShortMoney(tickVal)) + '</text>');
+        });
+
+        revSeries.forEach(function (b, idx) {
+          var cx = padL + idx * groupW + groupW / 2;
+          var vals = [
+            { val: b.rev, clr: '#0284c7', lbl: 'Revenue' },
+            { val: b.cost, clr: '#94a3b8', lbl: 'Cost' },
+            { val: Math.max(0, b.profit), clr: b.profit >= 0 ? '#16a34a' : '#ef4444', lbl: 'Profit', raw: b.profit }
+          ];
+          var startX = cx - (barW * 3 + 6) / 2;
+          vals.forEach(function (item, j) {
+            var h = item.val > 0 ? Math.max(3, Math.round((item.val / maxVal) * plotH)) : 0;
+            var x = Math.round(startX + j * (barW + 3));
+            var y = baseY - h;
+            if (h > 0) {
+              svgParts.push(
+                '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" rx="3" fill="' + item.clr + '">' +
+                  '<title>' + dashEsc(dashBucketLabel(b.key, useMonthlyRev) + ' ' + item.lbl + ': ' + fmtMoney(item.raw !== undefined ? item.raw : item.val)) + '</title>' +
+                '</rect>'
+              );
+            }
+          });
+          svgParts.push('<text x="' + Math.round(cx) + '" y="' + (baseY + 18) + '" text-anchor="middle" font-size="10.5" fill="#64748b">' + dashEsc(dashBucketLabel(b.key, useMonthlyRev)) + '</text>');
+        });
+        svgParts.push('</svg>');
+        revBox.innerHTML = svgParts.join('');
+      }
+    }
+
+    // 2. Dead Crabs Subtitle, Survival Donut Ring, Trend Bars & Records List
+    var deadSub = $('#dash-dead-sub');
+    if (deadSub) {
+      deadSub.textContent = deadCount
+        ? (deadCount + ' dead crab' + (deadCount === 1 ? '' : 's') + ' · ' + fmtMoney(deadLoss) + ' mortality loss (kept permanently)')
+        : 'Permanent mortality history (kept even after clearing boxes)';
+    }
+
+    var donutBox = $('#dash-survival-donut');
+    if (donutBox) {
+      var r = 42;
+      var circ = 2 * Math.PI * r;
+      var deadFrac = totalOutcome > 0 ? (deadCount / totalOutcome) : 0;
+      var deadArc = Math.round(deadFrac * circ * 10) / 10;
+      donutBox.innerHTML =
+        '<svg width="120" height="120" viewBox="0 0 120 120" role="img" aria-label="Crab survival rate">' +
+          '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="#16a34a" stroke-width="14"/>' +
+          (deadArc > 0 ? '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="#ef4444" stroke-width="14" stroke-dasharray="' + deadArc + ' ' + circ.toFixed(1) + '" transform="rotate(-90 60 60)"/>' : '') +
+          '<text x="60" y="57" text-anchor="middle" font-size="20" font-weight="800" fill="currentColor">' + dashEsc(survivalStr) + '</text>' +
+          '<text x="60" y="73" text-anchor="middle" font-size="10.5" fill="#64748b">Survival</text>' +
+        '</svg>' +
+        '<div class="dash-donut-legend">' +
+          '<span><i style="background:#16a34a"></i>Alive/Sold (' + survivedPool + ')</span>' +
+          '<span><i style="background:#ef4444"></i>Dead (' + deadCount + ')</span>' +
+        '</div>';
+    }
+
+    var deadChartBox = $('#dash-dead-chart');
+    if (deadChartBox) {
+      var deadDates = filteredDead.map(function (dl) { return String(dl.dead_date || dl.stock_date || '').slice(0, 10); }).filter(Boolean);
+      var useMonthlyDead = dashShouldUseMonthly(deadDates, range);
+      var deadMap = {};
+      filteredDead.forEach(function (dl) {
+        var d = String(dl.dead_date || dl.stock_date || '').slice(0, 10);
+        if (!d) return;
+        var k = useMonthlyDead ? d.slice(0, 7) : d;
+        if (!deadMap[k]) deadMap[k] = { key: k, count: 0, cost: 0 };
+        deadMap[k].count += 1;
+        if (typeof dl.cost === 'number' && !isNaN(dl.cost)) deadMap[k].cost += dl.cost;
+      });
+      var deadSeries = Object.keys(deadMap).sort().slice(-8).map(function (k) { return deadMap[k]; });
+
+      if (!deadSeries.length) {
+        deadChartBox.innerHTML = '<div class="dash-empty">No crab deaths recorded in this period.</div>';
+      } else {
+        var maxDead = 1;
+        deadSeries.forEach(function (b) { if (b.count > maxDead) maxDead = b.count; });
+        var dW = Math.max(320, deadSeries.length * 54 + 40);
+        var dH = 165;
+        var dPadL = 26, dPadR = 12, dPadT = 20, dPadB = 28;
+        var dPlotW = dW - dPadL - dPadR;
+        var dPlotH = dH - dPadT - dPadB;
+        var dBaseY = dPadT + dPlotH;
+        var dStep = dPlotW / deadSeries.length;
+        var dBarW = Math.min(28, Math.max(12, Math.floor(dStep * 0.56)));
+
+        var dSvg = ['<svg viewBox="0 0 ' + dW + ' ' + dH + '" role="img" aria-label="Dead crabs over time">'];
+        dSvg.push('<line x1="' + dPadL + '" y1="' + dBaseY + '" x2="' + (dW - dPadR) + '" y2="' + dBaseY + '" stroke="rgba(148,163,184,0.35)"/>');
+        deadSeries.forEach(function (b, idx) {
+          var cx = dPadL + idx * dStep + dStep / 2;
+          var h = Math.max(5, Math.round((b.count / maxDead) * dPlotH));
+          var x = Math.round(cx - dBarW / 2);
+          var y = dBaseY - h;
+          dSvg.push(
+            '<rect x="' + x + '" y="' + y + '" width="' + dBarW + '" height="' + h + '" rx="4" fill="#ef4444">' +
+              '<title>' + dashEsc(dashBucketLabel(b.key, useMonthlyDead) + ': ' + b.count + ' dead (' + fmtMoney(b.cost) + ' loss)') + '</title>' +
+            '</rect>'
+          );
+          dSvg.push('<text x="' + Math.round(cx) + '" y="' + (y - 5) + '" text-anchor="middle" font-size="10.5" font-weight="700" fill="#ef4444">' + b.count + '</text>');
+          dSvg.push('<text x="' + Math.round(cx) + '" y="' + (dBaseY + 16) + '" text-anchor="middle" font-size="10" fill="#64748b">' + dashEsc(dashBucketLabel(b.key, useMonthlyDead)) + '</text>');
+        });
+        dSvg.push('</svg>');
+        deadChartBox.innerHTML = dSvg.join('');
+      }
+    }
+
+    var deadListEl = $('#dash-dead-list');
+    if (deadListEl) {
+      if (!filteredDead.length) {
+        deadListEl.innerHTML = '<div class="dash-empty">No dead crab records in this period.</div>';
+      } else {
+        deadListEl.innerHTML = filteredDead.slice(0, 15).map(function (dl) {
+          var boxLabel = dl.box_no ? (typeof fmtBoxNo === 'function' ? fmtBoxNo(dl.box_no) : dl.box_no) : '?';
+          var titleParts = ['Box ' + boxLabel];
+          if (dl.batch_no) titleParts.push('Batch ' + dl.batch_no);
+          if (dl.cleared) titleParts.push('Box Cleared');
+          var metaParts = [];
+          if (dl.dead_date) metaParts.push('Died ' + fmtDate(dl.dead_date));
+          if (dl.stock_date) metaParts.push('Stocked ' + fmtDate(dl.stock_date));
+          if (dl.notes) metaParts.push(dl.notes);
+          return (
+            '<div class="dash-dead-row">' +
+              '<div class="dash-dead-row-main">' +
+                '<div class="dash-dead-row-title">' + dashEsc(titleParts.join(' · ')) + '</div>' +
+                '<div class="dash-dead-row-meta">' + dashEsc(metaParts.join(' · ') || dl.species || 'Mortality record') + '</div>' +
+              '</div>' +
+              '<div class="dash-dead-row-val">' +
+                '<span class="dash-dead-cost">' + dashEsc(typeof dl.cost === 'number' ? '-' + fmtMoney(dl.cost) : 'No cost') + '</span>' +
+                '<span class="dash-dead-wt">' + dashEsc(dl.weight_g ? fmtKg(dl.weight_g) + ' kg' : '') + '</span>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('');
+      }
+    }
+
+    // 3. Top Buyers Ranked Bars
+    var buyersEl = $('#dash-buyers-rank');
+    if (buyersEl) {
+      var buyersMap = {};
+      filteredHarvests.forEach(function (h) {
+        var name = String(h.buyer || 'Direct / Unspecified').trim() || 'Direct / Unspecified';
+        var netW = Math.max(0, (h.total_weight_g || 0) - (h.rejected_weight_g || 0));
+        var rev = (h.price_per_kg || 0) > 0 ? Math.round((netW / 1000) * h.price_per_kg) : 0;
+        if (!buyersMap[name]) buyersMap[name] = { name: name, revenue: 0, weightG: 0, lots: 0 };
+        buyersMap[name].revenue += rev;
+        buyersMap[name].weightG += netW;
+        buyersMap[name].lots += 1;
+      });
+      var buyersTop = Object.keys(buyersMap).map(function (k) { return buyersMap[k]; }).sort(function (a, b) {
+        return (b.revenue - a.revenue) || (b.weightG - a.weightG);
+      }).slice(0, 5);
+
+      if (!buyersTop.length) {
+        buyersEl.innerHTML = '<div class="dash-empty">No harvest lots recorded in this period.</div>';
+      } else {
+        var maxBuyerRev = Math.max(1, buyersTop[0].revenue || buyersTop[0].weightG || 1);
+        buyersEl.innerHTML = buyersTop.map(function (b) {
+          var score = buyersTop[0].revenue > 0 ? b.revenue : b.weightG;
+          var pct = Math.max(6, Math.round((score / maxBuyerRev) * 100));
+          return (
+            '<div class="dash-rank-item">' +
+              '<div class="dash-rank-top">' +
+                '<span class="dash-rank-name">' + dashEsc(b.name) + '</span>' +
+                '<span class="dash-rank-val">' + dashEsc(fmtMoney(b.revenue)) + '</span>' +
+              '</div>' +
+              '<div class="dash-rank-track"><div class="dash-rank-fill" style="width:' + pct + '%;background:linear-gradient(90deg,#0284c7,#38bdf8)"></div></div>' +
+              '<div class="dash-rank-sub"><span>' + b.lots + ' lot' + (b.lots === 1 ? '' : 's') + '</span><span>' + (b.weightG / 1000).toFixed(2) + ' kg sold</span></div>' +
+            '</div>'
+          );
+        }).join('');
+      }
+    }
+
+    // 4. Top Suppliers Ranked Bars (linked with Dead Crab mortality per batch_no)
+    var suppliersEl = $('#dash-suppliers-rank');
+    if (suppliersEl) {
+      var deadBatches = {};
+      (S.deadLogs || []).forEach(function (dl) {
+        if (dl.batch_no) {
+          var bn = String(dl.batch_no).toLowerCase();
+          deadBatches[bn] = (deadBatches[bn] || 0) + 1;
+        }
+      });
+
+      var supMap = {};
+      filteredInv.forEach(function (c) {
+        var name = String(c.seller || 'Direct Supplier').trim() || 'Direct Supplier';
+        if (!supMap[name]) supMap[name] = { name: name, crabs: 0, weightG: 0, cost: 0, dead: 0, seenBatches: {} };
+        supMap[name].crabs += 1;
+        supMap[name].weightG += (c.weight_g || 0);
+        if (typeof c.price === 'number') supMap[name].cost += c.price;
+        if (c.batch_no) {
+          var bn = String(c.batch_no).toLowerCase();
+          if (!supMap[name].seenBatches[bn] && deadBatches[bn]) {
+            supMap[name].dead += deadBatches[bn];
+            supMap[name].seenBatches[bn] = true;
+          }
+        }
+      });
+      var supTop = Object.keys(supMap).map(function (k) { return supMap[k]; }).sort(function (a, b) {
+        return (b.crabs - a.crabs) || (b.cost - a.cost);
+      }).slice(0, 5);
+
+      if (!supTop.length) {
+        suppliersEl.innerHTML = '<div class="dash-empty">No supplier deliveries in this period.</div>';
+      } else {
+        var maxSupCrabs = Math.max(1, supTop[0].crabs);
+        suppliersEl.innerHTML = supTop.map(function (sp) {
+          var pct = Math.max(6, Math.round((sp.crabs / maxSupCrabs) * 100));
+          var survPct = Math.max(0, Math.round(((sp.crabs - sp.dead) / sp.crabs) * 100));
+          return (
+            '<div class="dash-rank-item">' +
+              '<div class="dash-rank-top">' +
+                '<span class="dash-rank-name">' + dashEsc(sp.name) + '</span>' +
+                '<span class="dash-rank-val">' + sp.crabs + ' crab' + (sp.crabs === 1 ? '' : 's') + '</span>' +
+              '</div>' +
+              '<div class="dash-rank-track"><div class="dash-rank-fill" style="width:' + pct + '%;background:linear-gradient(90deg,#10b981,#34d399)"></div></div>' +
+              '<div class="dash-rank-sub"><span>' + (sp.weightG / 1000).toFixed(2) + ' kg · ' + dashEsc(fmtMoney(sp.cost)) + '</span><span>' + survPct + '% survival' + (sp.dead ? ' (' + sp.dead + ' dead)' : '') + '</span></div>' +
+            '</div>'
+          );
+        }).join('');
+      }
+    }
+  }
+
   function renderAll() {
     renderHeader();
+    renderDashboard();
     renderBoxesGrid();
     renderInventoryTable();
     renderHarvestTable();
@@ -4455,6 +4861,7 @@
   function route() {
     var h = location.hash.replace('#', '');
     S.tab = (TABS.indexOf(h) >= 0) ? h : 'boxes'; // Defaults to Boxes!
+    if (S.tab !== 'parameters') S.lastTab = S.tab;
 
     if (S.tab !== 'boxes') {
       S.q = '';
@@ -4473,6 +4880,7 @@
     });
 
     var heroMeta = {
+      dashboard: ['Dashboard', 'Revenue, mortality & farm insights'],
       boxes: ['Boxes', 'Crab farm overview'],
       inventory: ['Inventory', 'Stock & deliveries'],
       harvest: ['Harvest', 'Lots & batch profit'],
@@ -4486,7 +4894,14 @@
     if (hh) hh.textContent = hm[0];
     if (hs) hs.textContent = hm[1];
 
-    if (S.tab === 'boxes') renderBoxesGrid();
+    var btnParams = $('#btn-params');
+    if (btnParams) {
+      btnParams.hidden = (S.tab !== 'dashboard' && S.tab !== 'parameters');
+      btnParams.setAttribute('aria-pressed', S.tab === 'parameters' ? 'true' : 'false');
+    }
+
+    if (S.tab === 'dashboard') renderDashboard();
+    else if (S.tab === 'boxes') renderBoxesGrid();
     else if (S.tab === 'inventory') renderInventoryTable();
     else if (S.tab === 'harvest') renderHarvestTable();
     else if (S.tab === 'monitor') renderMonitor();
@@ -4531,7 +4946,7 @@
   /* ---------- Data Loader ---------- */
   async function loadData() {
     try {
-      var [settings, species, boxes, inv, dels, harvests, profits, readings] = await Promise.all([
+      var [settings, species, boxes, inv, dels, harvests, profits, deadLogs, readings] = await Promise.all([
         window.CrabApi.getSettings().catch(function () { return S.settings; }),
         window.CrabApi.getSpecies().catch(function () { return S.species.map(function (n, i) { return { id: i, name: n }; }); }),
         window.CrabApi.getBoxes().catch(function () { return []; }),
@@ -4539,6 +4954,7 @@
         window.CrabApi.getDeliveries().catch(function () { return []; }),
         window.CrabApi.getHarvests().catch(function () { return []; }),
         window.CrabApi.getProfit().catch(function () { return []; }),
+        (window.CrabApi.getDeadLogs ? window.CrabApi.getDeadLogs() : Promise.resolve([])).catch(function () { return []; }),
         window.CrabApi.getReadings().catch(function () { return []; })
       ]);
 
@@ -4553,6 +4969,7 @@
       S.deliveries = dels || [];
       S.harvests = harvests || [];
       S.profits = profits || [];
+      S.deadLogs = deadLogs || [];
       S.profitPage = 1; // reset to first page on fresh data load
       S.readings = readings || [];
 
@@ -4575,6 +4992,22 @@
         if ($('#app-download-modal')) $('#app-download-modal').hidden = true;
       });
     }
+    if ($('#btn-params')) {
+      $('#btn-params').addEventListener('click', function () {
+        if (S.tab === 'parameters') {
+          location.hash = '#' + (S.lastTab || 'boxes');
+        } else {
+          S.lastTab = S.tab || 'boxes';
+          location.hash = '#parameters';
+        }
+      });
+    }
+    document.querySelectorAll('#dash-range-chips button[data-dash-range]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        S.dashRange = btn.getAttribute('data-dash-range') || 'all';
+        renderDashboard();
+      });
+    });
     $('#btn-settings').addEventListener('click', openSettingsModal);
     $('#s-cancel').addEventListener('click', function () { $('#settings').hidden = true; });
     $('#s-save').addEventListener('click', saveSettings);

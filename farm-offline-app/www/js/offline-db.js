@@ -26,7 +26,8 @@
         harvests: 1,
         harvest_items: 1,
         harvest_files: 1,
-        monitor_readings: 1
+        monitor_readings: 1,
+        dead_logs: 1
       },
       settings: {
         id: 1,
@@ -53,7 +54,8 @@
       harvests: [],
       harvest_items: [],
       harvest_files: [],
-      monitor_readings: []
+      monitor_readings: [],
+      dead_logs: []
     };
   }
 
@@ -550,6 +552,39 @@
         });
       }
 
+      // Permanent mortality history: record dead crabs so emptying/reusing a box keeps chart history
+      if (!Array.isArray(s.dead_logs)) s.dead_logs = [];
+      if (!s.seq.dead_logs) s.seq.dead_logs = s.dead_logs.length + 1;
+      var savedBox = s.boxes[boxNo];
+      if (status === 'dead') {
+        var boxWs = (s.box_weights || []).filter(function (w) { return w.box_no === boxNo; })
+          .sort(function (a, b) { return String(a.weighed_on).localeCompare(String(b.weighed_on)); });
+        var lastWg = boxWs.length ? Number(boxWs[boxWs.length - 1].weight_g) : savedBox.initial_weight_g;
+        var alreadyLogged = s.dead_logs.some(function (dl) {
+          return dl.box_no === boxNo && dl.dead_date === savedBox.end_date && (dl.batch_no || '') === (savedBox.batch_no || '') && !dl.cleared;
+        });
+        if (!alreadyLogged) {
+          s.dead_logs.push({
+            id: s.seq.dead_logs++,
+            box_no: boxNo,
+            batch_no: savedBox.batch_no || null,
+            species: savedBox.species || DEFAULT_SPECIES[0],
+            weight_g: lastWg || savedBox.initial_weight_g,
+            cost: savedBox.cost !== null ? Number(savedBox.cost) : null,
+            stock_date: savedBox.stock_date || null,
+            dead_date: savedBox.end_date || new Date().toISOString().slice(0, 10),
+            notes: savedBox.notes || '',
+            cleared: false,
+            created_at: new Date().toISOString()
+          });
+        }
+      } else if (existing && existing.status === 'dead') {
+        // Box revived from dead -> remove un-cleared log for that dead status
+        s.dead_logs = s.dead_logs.filter(function (dl) {
+          return !(dl.box_no === boxNo && dl.dead_date === existing.end_date && !dl.cleared);
+        });
+      }
+
       persistStore();
       return assembleBox(s.boxes[boxNo]);
     },
@@ -559,6 +594,33 @@
       var s = loadStoreSync();
       var boxNo = parseInt(num, 10);
       var b = s.boxes[boxNo];
+      if (!Array.isArray(s.dead_logs)) s.dead_logs = [];
+      if (!s.seq.dead_logs) s.seq.dead_logs = s.dead_logs.length + 1;
+      if (b && b.status === 'dead') {
+        var boxWs = (s.box_weights || []).filter(function (w) { return w.box_no === boxNo; })
+          .sort(function (a, b2) { return String(a.weighed_on).localeCompare(String(b2.weighed_on)); });
+        var lastWg = boxWs.length ? Number(boxWs[boxWs.length - 1].weight_g) : b.initial_weight_g;
+        var matched = s.dead_logs.find(function (dl) {
+          return dl.box_no === boxNo && dl.dead_date === b.end_date && (dl.batch_no || '') === (b.batch_no || '') && !dl.cleared;
+        });
+        if (matched) {
+          matched.cleared = true;
+        } else {
+          s.dead_logs.push({
+            id: s.seq.dead_logs++,
+            box_no: boxNo,
+            batch_no: b.batch_no || null,
+            species: b.species || DEFAULT_SPECIES[0],
+            weight_g: lastWg || b.initial_weight_g,
+            cost: b.cost !== null ? Number(b.cost) : null,
+            stock_date: b.stock_date || null,
+            dead_date: b.end_date || new Date().toISOString().slice(0, 10),
+            notes: b.notes || '',
+            cleared: true,
+            created_at: new Date().toISOString()
+          });
+        }
+      }
       if (b && b.batch_no) {
         delete s.batch_numbers_in_use[b.batch_no.toLowerCase()];
       }
@@ -568,6 +630,38 @@
       s.box_moves = s.box_moves.filter(function (mv) { return mv.box_no !== boxNo; });
       persistStore();
       return { success: true };
+    },
+
+    getDeadLogs: async function () {
+      await initPromise;
+      var s = loadStoreSync();
+      var logs = (s.dead_logs || []).slice();
+      Object.keys(s.boxes || {}).forEach(function (k) {
+        var b = s.boxes[k];
+        if (!b || b.status !== 'dead') return;
+        var exists = logs.some(function (dl) {
+          return dl.box_no === b.box_no && dl.dead_date === b.end_date && (dl.batch_no || '') === (b.batch_no || '') && !dl.cleared;
+        });
+        if (!exists) {
+          var boxWs = (s.box_weights || []).filter(function (w) { return w.box_no === b.box_no; })
+            .sort(function (a, b2) { return String(a.weighed_on).localeCompare(String(b2.weighed_on)); });
+          logs.push({
+            id: 0,
+            box_no: b.box_no,
+            batch_no: b.batch_no || null,
+            species: b.species || DEFAULT_SPECIES[0],
+            weight_g: boxWs.length ? Number(boxWs[boxWs.length - 1].weight_g) : b.initial_weight_g,
+            cost: b.cost !== null ? Number(b.cost) : null,
+            stock_date: b.stock_date || null,
+            dead_date: b.end_date || (b.updated_at ? String(b.updated_at).slice(0, 10) : ''),
+            notes: b.notes || '',
+            cleared: false
+          });
+        }
+      });
+      return logs.sort(function (a, b) {
+        return String(b.dead_date || '').localeCompare(String(a.dead_date || '')) || (b.id - a.id);
+      });
     },
 
     moveBox: async function (fromNum, toNum) {
