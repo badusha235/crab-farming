@@ -3391,8 +3391,74 @@
   var infoChatMode = 'community';
   var infoChatFilter = 'All';
   var activeDmPeerId = '';
+  var dmMobileScreen = 'list'; // 'list' | 'chat' on mobile
   var chatUnreadState = { comm: 0, dmTotal: 0, dmByPeer: {} };
   var chatUnreadTimer = null;
+  var unreadAnchorCommId = null;
+  var unreadJumpedComm = false;
+  var unreadAnchorDmByPeer = {};
+  var unreadJumpedDm = {};
+
+  function setDmMobileScreen(screen) {
+    dmMobileScreen = (screen === 'chat') ? 'chat' : 'list';
+    var panel = $('#info-panel-personal');
+    if (panel) panel.setAttribute('data-mob-dm', dmMobileScreen);
+  }
+
+  function isViewingDmConversation(peerId) {
+    if (S.tab !== 'info' || infoChatMode !== 'personal' || activeDmPeerId !== peerId) return false;
+    if (window.innerWidth <= 768 && dmMobileScreen !== 'chat') return false;
+    return true;
+  }
+
+  function captureCommUnreadAnchor() {
+    if (unreadAnchorCommId !== null) return;
+    if ((chatUnreadState.comm || 0) > 0) {
+      unreadAnchorCommId = loadChatSeen().commId || 0;
+      unreadJumpedComm = false;
+    }
+  }
+
+  function captureDmUnreadAnchor(peerId) {
+    if (!peerId) return;
+    if (unreadAnchorDmByPeer[peerId] !== undefined) return;
+    var hasU = chatUnreadState.dmByPeer && chatUnreadState.dmByPeer[peerId] && chatUnreadState.dmByPeer[peerId].count > 0;
+    if (hasU) {
+      var seen = loadChatSeen();
+      unreadAnchorDmByPeer[peerId] = parseInt(seen.dm[peerId] || '0', 10) || 0;
+      unreadJumpedDm[peerId] = false;
+    }
+  }
+
+  function resetChatUnreadAnchors() {
+    unreadAnchorCommId = null;
+    unreadJumpedComm = false;
+    unreadAnchorDmByPeer = {};
+    unreadJumpedDm = {};
+  }
+
+  function scrollChatToEl(feedEl, targetEl) {
+    if (!feedEl || !targetEl) return;
+    requestAnimationFrame(function () {
+      if (feedEl.scrollHeight > feedEl.clientHeight + 4) {
+        feedEl.scrollTop = Math.max(0, targetEl.offsetTop - 16);
+      } else {
+        try { targetEl.scrollIntoView({ behavior: 'auto', block: 'center' }); } catch (e) {}
+      }
+    });
+  }
+
+  function scrollChatToBottom(feedEl) {
+    if (!feedEl) return;
+    requestAnimationFrame(function () {
+      if (feedEl.scrollHeight > feedEl.clientHeight + 4) {
+        feedEl.scrollTop = feedEl.scrollHeight;
+      } else {
+        var maxY = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight) - window.innerHeight;
+        if (maxY > 0) window.scrollTo({ top: maxY, behavior: 'auto' });
+      }
+    });
+  }
 
   function loadChatSeen() {
     try {
@@ -3501,8 +3567,10 @@
     var text = nick || 'Set nickname';
     var l1 = $('#chat-nick-label');
     var l2 = $('#chat-dm-nick-label');
+    var l3 = $('#chat-dm-list-nick-label');
     if (l1) l1.textContent = text;
     if (l2) l2.textContent = text;
+    if (l3) l3.textContent = text;
   }
 
   function openChatNickModal() {
@@ -3551,13 +3619,14 @@
     }
   }
 
-  async function syncCommunityFromServer() {
+  async function syncCommunityFromServer(forceScrollBottom) {
     try {
       var res = await chatFetch('/api/chat/community?topic=All');
       if (!res.ok) return;
       var data = await res.json();
       var me = getMyChatIdentity().deviceId;
       if (Array.isArray(data.messages)) {
+        var prevLen = infoChatMessages.length;
         chatLiveCommunityLoaded = true;
         infoChatMessages = data.messages.map(function (m) {
           return {
@@ -3574,7 +3643,7 @@
         if (S.tab === 'info' && infoChatMode === 'community') {
           var maxCommId = infoChatMessages.reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
           if (maxCommId > 0) markCommunitySeen(maxCommId);
-          renderInfoChat(true);
+          renderInfoChat(!forceScrollBottom && prevLen === infoChatMessages.length);
         }
       }
     } catch (e) {}
@@ -3600,7 +3669,7 @@
       if (S.tab === 'info' && infoChatMode === 'community') commU = 0;
       var dmTot = 0;
       Object.keys(peerMap).forEach(function (pid) {
-        if (S.tab === 'info' && infoChatMode === 'personal' && activeDmPeerId === pid) {
+        if (isViewingDmConversation(pid)) {
           delete peerMap[pid];
         } else {
           dmTot += (Number(peerMap[pid].count) || 0);
@@ -3654,7 +3723,7 @@
     } catch (e) {}
   }
 
-  async function syncDmFromServer(peerDeviceId) {
+  async function syncDmFromServer(peerDeviceId, forceScrollBottom) {
     try {
       var me = getMyChatIdentity().deviceId;
       if (!me || !peerDeviceId || !/^CRAB-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(peerDeviceId)) return;
@@ -3662,6 +3731,7 @@
       if (!res.ok) return;
       var data = await res.json();
       if (Array.isArray(data.messages)) {
+        var prevLen = (infoDmMessages[peerDeviceId] || []).length;
         infoDmMessages[peerDeviceId] = data.messages.map(function (m) {
           return {
             id: m.id,
@@ -3672,10 +3742,10 @@
           };
         });
         try { localStorage.setItem(INFO_DM_KEY, JSON.stringify(infoDmMessages)); } catch (e) {}
-        if (S.tab === 'info' && infoChatMode === 'personal' && activeDmPeerId === peerDeviceId) {
+        if (isViewingDmConversation(peerDeviceId)) {
           var maxDmId = (infoDmMessages[peerDeviceId] || []).reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
           if (maxDmId > 0) markDmSeen(peerDeviceId, maxDmId);
-          renderPersonalChat(true);
+          renderPersonalChat(!forceScrollBottom && prevLen === infoDmMessages[peerDeviceId].length);
         }
       }
     } catch (e) {}
@@ -3729,7 +3799,24 @@
       return;
     }
 
+    var unreadDividerEl = null;
+    var hasCommAnchor = unreadAnchorCommId !== null;
+    var commUnreadCount = hasCommAnchor
+      ? list.filter(function (m) { return !m.mine && Number(m.id) > unreadAnchorCommId; }).length
+      : 0;
+    var commDividerInserted = false;
+
     list.forEach(function (m) {
+      if (hasCommAnchor && commUnreadCount > 0 && !commDividerInserted && !m.mine && Number(m.id) > unreadAnchorCommId) {
+        commDividerInserted = true;
+        unreadDividerEl = document.createElement('div');
+        unreadDividerEl.className = 'chat-unread-divider';
+        var sepSpan = document.createElement('span');
+        sepSpan.textContent = commUnreadCount + (commUnreadCount === 1 ? ' Unread Message' : ' Unread Messages');
+        unreadDividerEl.appendChild(sepSpan);
+        feed.appendChild(unreadDividerEl);
+      }
+
       var msg = document.createElement('div');
       msg.className = 'info-chat-msg' + (m.mine ? ' mine' : '');
 
@@ -3742,6 +3829,7 @@
 
       var tag = document.createElement('span');
       tag.className = 'info-chat-topic-tag';
+      tag.setAttribute('data-topic', m.topic || 'General');
       tag.textContent = m.topic;
 
       var time = document.createElement('span');
@@ -3772,7 +3860,14 @@
       feed.appendChild(msg);
     });
 
-    if (!skipScrollOverride) feed.scrollTop = feed.scrollHeight;
+    if (S.tab === 'info' && infoChatMode === 'community') {
+      if (unreadDividerEl && !unreadJumpedComm) {
+        unreadJumpedComm = true;
+        scrollChatToEl(feed, unreadDividerEl);
+      } else if (!skipScrollOverride) {
+        scrollChatToBottom(feed);
+      }
+    }
     renderPersonalChat(skipScrollOverride);
   }
 
@@ -3836,6 +3931,13 @@
       btn.type = 'button';
       btn.className = 'info-dm-contact' + (c.id === activeDmPeerId ? ' active' : '');
 
+      var av = document.createElement('span');
+      av.className = 'dm-avatar';
+      av.textContent = (c.name || '?').trim().charAt(0).toUpperCase();
+
+      var body = document.createElement('span');
+      body.className = 'dm-contact-body';
+
       var topRow = document.createElement('span');
       topRow.className = 'info-dm-contact-top';
 
@@ -3855,10 +3957,23 @@
       sub.className = 'info-dm-contact-sub';
       sub.textContent = lastMsg;
 
-      btn.appendChild(topRow);
-      btn.appendChild(sub);
+      body.appendChild(topRow);
+      body.appendChild(sub);
+
+      var chev = document.createElement('span');
+      chev.className = 'dm-contact-chev';
+      chev.setAttribute('aria-hidden', 'true');
+      chev.textContent = '›';
+
+      btn.appendChild(av);
+      btn.appendChild(body);
+      btn.appendChild(chev);
       btn.addEventListener('click', function () {
+        unreadAnchorDmByPeer = {};
+        unreadJumpedDm = {};
+        captureDmUnreadAnchor(c.id);
         activeDmPeerId = c.id;
+        setDmMobileScreen('chat');
         renderPersonalChat();
         syncDmFromServer(c.id);
       });
@@ -3877,7 +3992,26 @@
       return;
     }
 
+    var dmDividerEl = null;
+    var dmAnchor = (activeDmPeerId && unreadAnchorDmByPeer[activeDmPeerId] !== undefined)
+      ? unreadAnchorDmByPeer[activeDmPeerId]
+      : null;
+    var dmUnreadCount = (dmAnchor !== null)
+      ? msgs.filter(function (m) { return !m.mine && Number(m.id) > dmAnchor; }).length
+      : 0;
+    var dmDividerInserted = false;
+
     msgs.forEach(function (m) {
+      if (dmAnchor !== null && dmUnreadCount > 0 && !dmDividerInserted && !m.mine && Number(m.id) > dmAnchor) {
+        dmDividerInserted = true;
+        dmDividerEl = document.createElement('div');
+        dmDividerEl.className = 'chat-unread-divider';
+        var dmSepSpan = document.createElement('span');
+        dmSepSpan.textContent = dmUnreadCount + (dmUnreadCount === 1 ? ' Unread Message' : ' Unread Messages');
+        dmDividerEl.appendChild(dmSepSpan);
+        feedEl.appendChild(dmDividerEl);
+      }
+
       var msg = document.createElement('div');
       msg.className = 'info-chat-msg' + (m.mine ? ' mine' : '');
 
@@ -3899,10 +4033,17 @@
       msg.appendChild(text);
       feedEl.appendChild(msg);
     });
-    if (!skipScrollOverride) feedEl.scrollTop = feedEl.scrollHeight;
+    if (isViewingDmConversation(activeDmPeerId)) {
+      if (dmDividerEl && activeDmPeerId && !unreadJumpedDm[activeDmPeerId]) {
+        unreadJumpedDm[activeDmPeerId] = true;
+        scrollChatToEl(feedEl, dmDividerEl);
+      } else if (!skipScrollOverride) {
+        scrollChatToBottom(feedEl);
+      }
+    }
   }
 
-  function switchInfoChatMode(mode) {
+  function switchInfoChatMode(mode, dmScreen) {
     infoChatMode = mode || 'community';
     var modeBtns = document.querySelectorAll('#info-mode-tabs .chip');
     var commPanel = $('#info-panel-community');
@@ -3912,12 +4053,25 @@
     });
     if (commPanel) commPanel.hidden = (infoChatMode !== 'community');
     if (dmPanel) dmPanel.hidden = (infoChatMode !== 'personal');
-    if (infoChatMode === 'community' && infoChatMessages.length) {
-      var maxCommId = infoChatMessages.reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
-      if (maxCommId > 0) markCommunitySeen(maxCommId);
-    } else if (infoChatMode === 'personal' && activeDmPeerId && (infoDmMessages[activeDmPeerId] || []).length) {
-      var maxDmId = infoDmMessages[activeDmPeerId].reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
-      if (maxDmId > 0) markDmSeen(activeDmPeerId, maxDmId);
+    if (infoChatMode === 'community') {
+      unreadAnchorDmByPeer = {};
+      unreadJumpedDm = {};
+      captureCommUnreadAnchor();
+      if (infoChatMessages.length) {
+        var maxCommId = infoChatMessages.reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
+        if (maxCommId > 0) markCommunitySeen(maxCommId);
+      }
+    } else if (infoChatMode === 'personal') {
+      unreadAnchorCommId = null;
+      unreadJumpedComm = false;
+      setDmMobileScreen(dmScreen || 'list');
+      if (isViewingDmConversation(activeDmPeerId)) {
+        captureDmUnreadAnchor(activeDmPeerId);
+        if ((infoDmMessages[activeDmPeerId] || []).length) {
+          var maxDmId = infoDmMessages[activeDmPeerId].reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
+          if (maxDmId > 0) markDmSeen(activeDmPeerId, maxDmId);
+        }
+      }
     }
   }
 
@@ -3934,7 +4088,8 @@
       dmContacts.unshift(existing);
     }
     activeDmPeerId = existing.id;
-    switchInfoChatMode('personal');
+    captureDmUnreadAnchor(existing.id);
+    switchInfoChatMode('personal', 'chat');
     renderPersonalChat();
     if (peerDeviceId) syncDmFromServer(peerDeviceId);
     var dmInput = $('#info-dm-input');
@@ -3949,10 +4104,22 @@
     var nickCancel = $('#chat-nick-cancel');
     var nickEdit1 = $('#chat-nick-edit-btn');
     var nickEdit2 = $('#chat-dm-nick-edit-btn');
+    var nickEdit3 = $('#chat-dm-list-nick-btn');
+    var dmBackBtn = $('#info-dm-back');
     var nickModal = $('#chat-nick-modal');
 
     if (nickEdit1) nickEdit1.addEventListener('click', function () { openChatNickModal(); });
     if (nickEdit2) nickEdit2.addEventListener('click', function () { openChatNickModal(); });
+    if (nickEdit3) nickEdit3.addEventListener('click', function () { openChatNickModal(); });
+    if (dmBackBtn) {
+      dmBackBtn.addEventListener('click', function () {
+        unreadAnchorDmByPeer = {};
+        unreadJumpedDm = {};
+        setDmMobileScreen('list');
+        renderPersonalChat();
+        checkChatUnread();
+      });
+    }
     if (nickCancel) {
       nickCancel.addEventListener('click', function () {
         if (nickModal) nickModal.hidden = true;
@@ -4055,7 +4222,7 @@
             toast(data.error || 'Could not send message');
             return;
           }
-          await syncDmFromServer(peerId);
+          await syncDmFromServer(peerId, true);
         } catch (err) {
           toast('Offline — could not send message');
         }
@@ -4105,7 +4272,7 @@
             toast(data.error || 'Could not post message');
             return;
           }
-          await syncCommunityFromServer();
+          await syncCommunityFromServer(true);
         } catch (err) {
           toast('Offline — connect to internet to post in Community Chat');
         }
@@ -4340,17 +4507,25 @@
             });
           }
           activeDmPeerId = topPeer.deviceId;
-          switchInfoChatMode('personal');
+          captureDmUnreadAnchor(topPeer.deviceId);
+          switchInfoChatMode('personal', 'chat');
         }
       } else if (chatUnreadState.comm > 0) {
         switchInfoChatMode('community');
+      } else if (infoChatMode === 'community') {
+        captureCommUnreadAnchor();
+      } else if (infoChatMode === 'personal') {
+        setDmMobileScreen('list');
       }
       renderInfoChat();
       startChatPolling();
       if (!getChatNickname()) openChatNickModal();
     }
     else if (S.tab === 'parameters') renderParameters();
-    if (S.tab !== 'info') stopChatPolling();
+    if (S.tab !== 'info') {
+      stopChatPolling();
+      resetChatUnreadAnchors();
+    }
   }
 
   /* ---------- Data Loader ---------- */

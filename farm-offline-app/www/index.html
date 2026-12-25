@@ -470,13 +470,19 @@
       </div>
 
       <!-- Personal Direct Chat Panel -->
-      <div id="info-panel-personal" class="info-dm-layout" hidden>
+      <div id="info-panel-personal" class="info-dm-layout" data-mob-dm="list" hidden>
         <aside class="info-dm-sidebar">
-          <div class="info-dm-sidebar-title">Direct Messages</div>
+          <div class="info-dm-sidebar-head">
+            <div class="info-dm-sidebar-title">People · Direct Messages</div>
+            <button type="button" class="chat-nick-pill mob-list-nick" id="chat-dm-list-nick-btn" title="Change chat nickname">
+              <span id="chat-dm-list-nick-label">Set nickname</span> ✎
+            </button>
+          </div>
           <div class="info-dm-contacts" id="info-dm-contacts"></div>
         </aside>
         <div class="info-dm-main">
           <div class="info-dm-header">
+            <button type="button" class="mob-dm-back" id="info-dm-back" aria-label="Back to people list">←</button>
             <div>
               <strong id="info-dm-peer-name">Select a member</strong>
               <div class="muted" id="info-dm-peer-role" style="font-size:12px">Direct messages appear here once members join</div>
