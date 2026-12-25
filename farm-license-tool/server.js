@@ -996,6 +996,61 @@ const HTML = `<!doctype html>
     </div>
   </div>
 
+  <div class="modal-bg" id="edit-client-modal" hidden onclick="if(event.target===this)closeEditClientModal()">
+    <div class="modal-card" style="max-width:520px;max-height:92vh;overflow-y:auto">
+      <div class="modal-head">
+        <div>
+          <h3>Edit Client</h3>
+          <p id="em-sub">Update client name, device ID, expiry, or block status.</p>
+        </div>
+        <button type="button" class="modal-close" onclick="closeEditClientModal()" aria-label="Close">✕</button>
+      </div>
+      <div class="field">
+        <label for="em-client">Client Name</label>
+        <input id="em-client" type="text" autocomplete="off" placeholder="Client or farm name">
+      </div>
+      <div class="field">
+        <label for="em-device">Device ID</label>
+        <input id="em-device" type="text" autocomplete="off" placeholder="e.g. CRAB-XXXX-XXXX">
+      </div>
+      <div class="field">
+        <label>Expiry Date &amp; Time</label>
+        <div class="dt-grid">
+          <div>
+            <span class="sub-lbl">Date</span>
+            <input id="em-date" type="date" onchange="updateEmPreview()">
+          </div>
+          <div>
+            <span class="sub-lbl">Time (Hour · Min · AM/PM)</span>
+            <div class="time-pick">
+              <select id="em-hour" onchange="updateEmPreview()" aria-label="Hour"></select>
+              <select id="em-min" onchange="updateEmPreview()" aria-label="Minute"></select>
+              <select id="em-ampm" onchange="updateEmPreview()" aria-label="AM or PM">
+                <option value="AM">AM</option>
+                <option value="PM">PM</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="exp-preview" id="em-preview">Selected: –</div>
+        <div class="preset-row">
+          <button type="button" class="preset-btn" onclick="setEmPreset('hour')">+1 Hour</button>
+          <button type="button" class="preset-btn" onclick="setEmPreset('day')">+1 Day</button>
+          <button type="button" class="preset-btn" onclick="setEmPreset('week')">+1 Week</button>
+          <button type="button" class="preset-btn" onclick="setEmPreset('month')">+1 Month</button>
+          <button type="button" class="preset-btn" onclick="setEmPreset('year')">+1 Year</button>
+        </div>
+      </div>
+      <label class="check-row">
+        <input id="em-blocked" type="checkbox"> Block this device (disable app access)
+      </label>
+      <div class="btn-row" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" onclick="closeEditClientModal()">Cancel</button>
+        <button type="button" class="btn" id="em-save-btn" onclick="confirmEditClientModal()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-bg" id="generate-modal" hidden onclick="if(event.target===this)closeGenerateModal()">
     <div class="modal-card" style="max-width:540px;max-height:92vh;overflow-y:auto">
       <div class="modal-head">
@@ -1169,6 +1224,7 @@ const HTML = `<!doctype html>
     function initTimePickers() {
       fillPickerOptions('exp-hour', 'exp-min');
       fillPickerOptions('rm-hour', 'rm-min');
+      fillPickerOptions('em-hour', 'em-min');
     }
 
     function readPickerDate(prefix) {
@@ -1351,6 +1407,86 @@ const HTML = `<!doctype html>
       openRenewModal(deviceId);
     }
 
+    var editClientOrigId = null;
+
+    function updateEmPreview() {
+      var pv = document.getElementById('em-preview');
+      if (!pv) return;
+      var d = readPickerDate('em');
+      pv.textContent = d ? 'Selected: ' + formatExpiry(d.toISOString()) : 'Selected: –';
+    }
+
+    function setEmPreset(kind) {
+      writePickerDate('em', presetDate(kind));
+      updateEmPreview();
+    }
+
+    function editClient(deviceId) {
+      var found = clientsCache.find(function(c) { return c.deviceId === deviceId; });
+      if (!found) return;
+      editClientOrigId = found.deviceId;
+      document.getElementById('em-sub').textContent = 'Editing ' + found.deviceId;
+      document.getElementById('em-client').value = found.client || '';
+      document.getElementById('em-device').value = found.deviceId || '';
+      document.getElementById('em-blocked').checked = !!found.blocked;
+      var existing = found.expiresAt ? new Date(found.expiresAt) : null;
+      var initial = (existing && !isNaN(existing.getTime())) ? existing : presetDate('month');
+      writePickerDate('em', initial);
+      updateEmPreview();
+      document.getElementById('edit-client-modal').hidden = false;
+      setTimeout(function() {
+        var el = document.getElementById('em-client');
+        if (el) el.focus();
+      }, 50);
+    }
+
+    function closeEditClientModal() {
+      editClientOrigId = null;
+      document.getElementById('edit-client-modal').hidden = true;
+    }
+
+    async function confirmEditClientModal() {
+      if (!editClientOrigId) return;
+      var clientName = document.getElementById('em-client').value.trim();
+      var deviceId = document.getElementById('em-device').value.trim().toUpperCase();
+      var blocked = !!document.getElementById('em-blocked').checked;
+      var d = readPickerDate('em');
+      if (!clientName || !deviceId) {
+        toast('Enter both client name and device ID', 'err');
+        return;
+      }
+      if (!blocked && !d) {
+        toast('Select a valid expiry date and time', 'err');
+        return;
+      }
+      var btn = document.getElementById('em-save-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+      try {
+        var res = await fetch('/api/clients/' + encodeURIComponent(editClientOrigId), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            client: clientName,
+            deviceId: deviceId,
+            expiresAt: d ? d.toISOString() : '',
+            blocked: blocked
+          })
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          toast('Error: ' + (data.error || 'Update failed'), 'err');
+          return;
+        }
+        closeEditClientModal();
+        toast('Client updated: ' + clientName, 'ok');
+        loadClients();
+      } catch (e) {
+        toast('Network error updating client', 'err');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Changes'; }
+      }
+    }
+
     function blockClient(deviceId) {
       var found = clientsCache.find(function(c) { return c.deviceId === deviceId; });
       if (!found) return;
@@ -1437,6 +1573,7 @@ const HTML = `<!doctype html>
         '<td><code class="dev">' + esc(c.deviceId) + '</code></td>' +
         '<td>' + badge + '</td>' +
         '<td><div class="actions-cell">' +
+          '<button class="btn sm ghost" onclick="editClient(' + idArg + ')">Edit</button>' +
           '<button class="btn sm" onclick="renewClient(' + idArg + ')">Set Expiry</button>' +
           '<button class="btn sm danger" onclick="blockClient(' + idArg + ')">Block</button>' +
           '<button class="btn sm ghost" onclick="copyClientCode(' + idArg + ')">Copy Code</button>' +
@@ -2193,9 +2330,37 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(loadClients()));
   }
-  const clientDelMatch = urlPath.match(/^\/api\/clients\/([A-Za-z0-9_-]+)$/);
-  if (req.method === 'DELETE' && clientDelMatch) {
-    const targetId = clientDelMatch[1].toUpperCase();
+  const clientMatch = urlPath.match(/^\/api\/clients\/([A-Za-z0-9_-]+)$/);
+  if (req.method === 'PUT' && clientMatch) {
+    const oldId = clientMatch[1].toUpperCase();
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      try {
+        const list = loadClients();
+        if (!list.some(c => (c.deviceId || '').toUpperCase() === oldId)) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: 'Client not found' }));
+        }
+        const parsed = JSON.parse(body || '{}');
+        const result = createLicense(parsed);
+        const newId = (result.deviceId || '').toUpperCase();
+        if (newId !== oldId) {
+          const cleaned = list.filter(c => (c.deviceId || '').toUpperCase() !== oldId);
+          fs.writeFileSync(CLIENTS_FILE, JSON.stringify(cleaned, null, 2), 'utf8');
+        }
+        saveClientRecord(result);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, result, clients: loadClients() }));
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+  if (req.method === 'DELETE' && clientMatch) {
+    const targetId = clientMatch[1].toUpperCase();
     const list = loadClients();
     const next = list.filter(c => (c.deviceId || '').toUpperCase() !== targetId);
     if (next.length === list.length) {

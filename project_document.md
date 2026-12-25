@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-25**: Added **Edit** client action & modal (`#edit-client-modal`, `PUT /api/clients/:deviceId`) in `farm-license-tool/server.js` so admin can edit a saved client's **Client Name**, **Device ID**, **Expiry Date & Time**, and **Blocked** status (re-signing its license record cleanly).
 - **2026-12-25**: Bumped `farm-offline-app` to `versionCode: 8` (`versionName: "1.5.3"`) in `www/js/license.js` and `android/app/build.gradle`.
 - **2026-12-25**: Adjusted `#tabs a .nav-unread-badge` mobile position (`top: 3px` → `top: 11px`, `right: 5px`) in `farm-offline-app/www/css/style.css` so the unread count badge sits lower toward the middle of the bottom Chat button.
 - **2026-12-25**: Redesigned mobile **Personal Chat** (`data-mob-dm="list|chat"` in `farm-offline-app/www/index.html`, `style.css`, `app.js`) into a WhatsApp-style vertical **People List** with initial avatars, last-message previews, green unread badges, and `›` chevrons — tapping any person opens their full conversation with a `←` Back button.
