@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-25**: Bumped `farm-offline-app` to `versionCode: 9` (`versionName: "1.5.4"`) in `www/js/license.js` and `android/app/build.gradle`.
 - **2026-12-25**: Restricted the `#btn-params` header icon button (`farm-offline-app/www/index.html`, `css/style.css`, `js/app.js`) so it only appears on **Dashboard** and **Parameters**, keeping other tabs' headers uncluttered with only Settings.
 - **2026-12-25**: Added Option A **Coming Soon · IoT Module** hero banner (`.mon-cs-banner`) and `SAMPLE PREVIEW` badges (`.mon-sample-badge`, `.mon-sample-pill`) to the **Monitor** tab (`farm-offline-app/www/index.html`, `css/style.css`) so users clearly see live IoT monitoring is upcoming while gauges and controls remain visible as interactive preview UI.
 - **2026-12-25**: Fixed `#btn-params` toggle navigation in `farm-offline-app/www/js/app.js` (`S.lastTab`) so switching back from **Parameters** returns to whichever tab the user came from (e.g. **Dashboard**) instead of hardcoding `#boxes`.
