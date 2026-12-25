@@ -245,6 +245,62 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { members: list });
   }
 
+  // Lightweight unread count summary for badges & WhatsApp-style jump
+  if (req.method === 'GET' && urlPath === '/api/chat/unread') {
+    const me = cleanDeviceId(parsedUrl.searchParams.get('me'));
+    const commAfter = parseInt(parsedUrl.searchParams.get('commAfter') || '0', 10) || 0;
+    let dmAfterMap = {};
+    try {
+      const rawDm = parsedUrl.searchParams.get('dmAfter');
+      if (rawDm) dmAfterMap = JSON.parse(rawDm) || {};
+    } catch (e) {}
+
+    let commUnread = 0;
+    let latestCommId = 0;
+    for (let i = 0; i < db.community.length; i++) {
+      const m = db.community[i];
+      if (m.id > latestCommId) latestCommId = m.id;
+      if (m.id > commAfter && (!me || m.deviceId !== me)) commUnread++;
+    }
+
+    const peerMap = {};
+    let dmUnreadTotal = 0;
+    if (me) {
+      for (let i = 0; i < db.dm.length; i++) {
+        const m = db.dm[i];
+        if (m.toDeviceId !== me) continue;
+        const peer = m.fromDeviceId;
+        const seenId = parseInt(dmAfterMap[peer] || '0', 10) || 0;
+        let rec = peerMap[peer];
+        if (!rec) {
+          const mem = db.members[peer];
+          rec = {
+            deviceId: peer,
+            name: (mem && mem.displayName) || m.fromName || peer,
+            count: 0,
+            latestId: 0,
+            latestAt: m.createdAt
+          };
+          peerMap[peer] = rec;
+        }
+        if (m.id > rec.latestId) {
+          rec.latestId = m.id;
+          rec.latestAt = m.createdAt;
+        }
+        if (m.id > seenId) {
+          rec.count++;
+          dmUnreadTotal++;
+        }
+      }
+    }
+
+    const dmByPeer = Object.values(peerMap)
+      .filter(p => p.count > 0)
+      .sort((a, b) => b.latestId - a.latestId);
+
+    return sendJson(res, 200, { commUnread, latestCommId, dmUnreadTotal, dmByPeer });
+  }
+
   // Community Chat: GET
   if (req.method === 'GET' && urlPath === '/api/chat/community') {
     const topic = String(parsedUrl.searchParams.get('topic') || 'All').trim();

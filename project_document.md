@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-25**: Added WhatsApp-style **unread chat badges & smart open** across `farm-chat-server/server.js` (`GET /api/chat/unread`) and `farm-offline-app/` (`#chat-nav-badge` on bottom Chat tab, `#chat-comm-badge` & `#chat-dm-badge` mode badges, per-contact `.dm-unread-badge` sorting unread senders to top, `crab_chat_seen_v1` tracking, 15s background unread check, and auto-jump straight to unread DM/Community thread on tapping Chat).
 - **2026-12-24**: Bumped `farm-offline-app` to `versionCode: 7` (`versionName: "1.5.2"`) in `www/js/license.js` and `android/app/build.gradle` (signed release build).
 - **2026-12-24**: Upgraded **all** remaining `<select>` dropdowns in `farm-offline-app/` (`#box-range`, `#info-chat-topic`, `#f-species`, `#rc-species`, `#cr-species`, and table `Rows:` page-size selects, in addition to `#f-size` & `#h-grade`) to the unified custom `.size-dd` dropdown UI (`syncCustomSelect()` in `app.js`, with auto-flip upward opening and dark mode support).
 - **2026-12-24**: Updated crab size dropdowns (`#f-size` & `#h-grade` in `farm-offline-app/www/index.html` and `app.js`) to the 5 market grades (**Local / Small (GL)** `200 g – 350 g`, **Medium (M)** `350 g – 500 g`, **Big / Large (L)** `500 g – 750 g`, **Extra Large (XL)** `750 g – 1 kg`, **Jumbo / XXL** `1 kg – 2+ kg`), with automatic size suggestion from weight on Harvest status and legacy-value fallback for older records.

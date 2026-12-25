@@ -89,7 +89,7 @@
     <a href="#inventory" data-tab="inventory"><span class="tab-ico" aria-hidden="true">📦</span><span class="tab-lbl">Inventory</span></a>
     <a href="#boxes" data-tab="boxes" aria-current="page"><span class="tab-ico" aria-hidden="true">🦀</span><span class="tab-lbl">Boxes</span></a>
     <a href="#harvest" data-tab="harvest"><span class="tab-ico" aria-hidden="true">⚖️</span><span class="tab-lbl">Harvest</span></a>
-    <a href="#info" data-tab="info"><span class="tab-ico" aria-hidden="true">💬</span><span class="tab-lbl">Chat</span></a>
+    <a href="#info" data-tab="info"><span class="tab-ico" aria-hidden="true">💬</span><span class="tab-lbl">Chat</span><span class="nav-unread-badge" id="chat-nav-badge" hidden>0</span></a>
     <a href="#parameters" data-tab="parameters"><span class="tab-ico" aria-hidden="true">🎛️</span><span class="tab-lbl">Params</span></a>
   </nav>
 
@@ -429,8 +429,8 @@
           <p class="muted" style="margin:2px 0 0;font-size:13px">Ask medicine doubts, water quality questions, or message members privately</p>
         </div>
         <div class="info-mode-tabs" id="info-mode-tabs" role="tablist" aria-label="Chat mode">
-          <button type="button" class="chip" data-chat-mode="community" aria-pressed="true">🌐 Community Chat</button>
-          <button type="button" class="chip" data-chat-mode="personal" aria-pressed="false">💬 Personal Chat</button>
+          <button type="button" class="chip" data-chat-mode="community" aria-pressed="true">🌐 Community Chat <span class="chat-mode-badge" id="chat-comm-badge" hidden>0</span></button>
+          <button type="button" class="chip" data-chat-mode="personal" aria-pressed="false">💬 Personal Chat <span class="chat-mode-badge" id="chat-dm-badge" hidden>0</span></button>
         </div>
       </div>
 

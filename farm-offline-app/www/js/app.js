@@ -3387,9 +3387,82 @@
   var INFO_CHAT_KEY = 'crab_community_chat_v2';
   var INFO_DM_KEY = 'crab_personal_chat_v2';
   var INFO_NICK_KEY = 'crab_chat_nickname_v1';
+  var INFO_SEEN_KEY = 'crab_chat_seen_v1';
   var infoChatMode = 'community';
   var infoChatFilter = 'All';
   var activeDmPeerId = '';
+  var chatUnreadState = { comm: 0, dmTotal: 0, dmByPeer: {} };
+  var chatUnreadTimer = null;
+
+  function loadChatSeen() {
+    try {
+      var parsed = JSON.parse(localStorage.getItem(INFO_SEEN_KEY) || 'null');
+      if (parsed && typeof parsed === 'object') {
+        return {
+          commId: parseInt(parsed.commId || '0', 10) || 0,
+          dm: (parsed.dm && typeof parsed.dm === 'object') ? parsed.dm : {}
+        };
+      }
+    } catch (e) {}
+    return { commId: 0, dm: {} };
+  }
+
+  function saveChatSeen(seen) {
+    try { localStorage.setItem(INFO_SEEN_KEY, JSON.stringify(seen)); } catch (e) {}
+  }
+
+  function fmtUnreadBadge(n) {
+    var count = parseInt(n, 10) || 0;
+    return count > 99 ? '99+' : String(count);
+  }
+
+  function renderChatBadges() {
+    var comm = Math.max(0, chatUnreadState.comm || 0);
+    var dm = Math.max(0, chatUnreadState.dmTotal || 0);
+    var total = comm + dm;
+
+    var navBadge = $('#chat-nav-badge');
+    if (navBadge) {
+      navBadge.hidden = total <= 0;
+      navBadge.textContent = fmtUnreadBadge(total);
+    }
+    var commBadge = $('#chat-comm-badge');
+    if (commBadge) {
+      commBadge.hidden = comm <= 0;
+      commBadge.textContent = fmtUnreadBadge(comm);
+    }
+    var dmBadge = $('#chat-dm-badge');
+    if (dmBadge) {
+      dmBadge.hidden = dm <= 0;
+      dmBadge.textContent = fmtUnreadBadge(dm);
+    }
+  }
+
+  function markCommunitySeen(maxId) {
+    if (!maxId || maxId <= 0) return;
+    var seen = loadChatSeen();
+    if (maxId > seen.commId) {
+      seen.commId = maxId;
+      saveChatSeen(seen);
+    }
+    chatUnreadState.comm = 0;
+    renderChatBadges();
+  }
+
+  function markDmSeen(peerId, maxId) {
+    if (!peerId) return;
+    var seen = loadChatSeen();
+    var prev = parseInt(seen.dm[peerId] || '0', 10) || 0;
+    if (maxId && maxId > prev) {
+      seen.dm[peerId] = maxId;
+      saveChatSeen(seen);
+    }
+    if (chatUnreadState.dmByPeer && chatUnreadState.dmByPeer[peerId]) {
+      chatUnreadState.dmTotal = Math.max(0, (chatUnreadState.dmTotal || 0) - (chatUnreadState.dmByPeer[peerId].count || 0));
+      delete chatUnreadState.dmByPeer[peerId];
+      renderChatBadges();
+    }
+  }
 
   var dmContacts = [];
 
@@ -3498,9 +3571,63 @@
           };
         });
         try { localStorage.setItem(INFO_CHAT_KEY, JSON.stringify(infoChatMessages)); } catch (e) {}
-        if (S.tab === 'info' && infoChatMode === 'community') renderInfoChat(true);
+        if (S.tab === 'info' && infoChatMode === 'community') {
+          var maxCommId = infoChatMessages.reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
+          if (maxCommId > 0) markCommunitySeen(maxCommId);
+          renderInfoChat(true);
+        }
       }
     } catch (e) {}
+  }
+
+  async function checkChatUnread() {
+    try {
+      var me = getMyChatIdentity().deviceId;
+      var seen = loadChatSeen();
+      var qs = '/api/chat/unread?me=' + encodeURIComponent(me || '') +
+        '&commAfter=' + encodeURIComponent(seen.commId || 0) +
+        '&dmAfter=' + encodeURIComponent(JSON.stringify(seen.dm || {}));
+      var res = await chatFetch(qs);
+      if (!res.ok) return;
+      var data = await res.json();
+      var peerMap = {};
+      if (Array.isArray(data.dmByPeer)) {
+        data.dmByPeer.forEach(function (p) {
+          if (p && p.deviceId) peerMap[p.deviceId] = p;
+        });
+      }
+      var commU = Number(data.commUnread) || 0;
+      if (S.tab === 'info' && infoChatMode === 'community') commU = 0;
+      var dmTot = 0;
+      Object.keys(peerMap).forEach(function (pid) {
+        if (S.tab === 'info' && infoChatMode === 'personal' && activeDmPeerId === pid) {
+          delete peerMap[pid];
+        } else {
+          dmTot += (Number(peerMap[pid].count) || 0);
+        }
+      });
+      chatUnreadState = {
+        comm: commU,
+        dmTotal: dmTot,
+        dmByPeer: peerMap
+      };
+      renderChatBadges();
+      if (S.tab === 'info' && infoChatMode === 'personal') {
+        renderPersonalChat(true);
+      }
+    } catch (e) {}
+  }
+
+  function startChatUnreadMonitor() {
+    if (chatUnreadTimer) return;
+    checkChatUnread();
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && S.tab !== 'info') checkChatUnread();
+    });
+    chatUnreadTimer = setInterval(function () {
+      if (document.hidden || S.tab === 'info') return;
+      checkChatUnread();
+    }, 15000);
   }
 
   async function syncMembersFromServer() {
@@ -3546,6 +3673,8 @@
         });
         try { localStorage.setItem(INFO_DM_KEY, JSON.stringify(infoDmMessages)); } catch (e) {}
         if (S.tab === 'info' && infoChatMode === 'personal' && activeDmPeerId === peerDeviceId) {
+          var maxDmId = (infoDmMessages[peerDeviceId] || []).reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
+          if (maxDmId > 0) markDmSeen(peerDeviceId, maxDmId);
           renderPersonalChat(true);
         }
       }
@@ -3562,8 +3691,10 @@
     syncCommunityFromServer();
     syncMembersFromServer();
     if (activeDmPeerId) syncDmFromServer(activeDmPeerId);
+    checkChatUnread();
     chatPollTimer = setInterval(function () {
       if (S.tab !== 'info' || document.hidden) return;
+      checkChatUnread();
       if (infoChatMode === 'community') syncCommunityFromServer();
       else {
         syncMembersFromServer();
@@ -3675,23 +3806,56 @@
     if (peerNameEl) peerNameEl.textContent = activePeer.name;
     if (peerRoleEl) peerRoleEl.textContent = activePeer.role;
 
+    // Ensure any unread sender not yet in dmContacts appears in the contact list
+    Object.keys(chatUnreadState.dmByPeer || {}).forEach(function (pid) {
+      var uInfo = chatUnreadState.dmByPeer[pid];
+      if (!uInfo) return;
+      if (!dmContacts.some(function (c) { return c.id === pid; })) {
+        dmContacts.unshift({
+          id: pid,
+          deviceId: pid,
+          name: uInfo.name || pid,
+          role: 'Farm Member · ' + pid
+        });
+      }
+    });
+
+    var sortedContacts = dmContacts.slice().sort(function (a, b) {
+      var ua = (chatUnreadState.dmByPeer && chatUnreadState.dmByPeer[a.id]) ? chatUnreadState.dmByPeer[a.id].count : 0;
+      var ub = (chatUnreadState.dmByPeer && chatUnreadState.dmByPeer[b.id]) ? chatUnreadState.dmByPeer[b.id].count : 0;
+      if (ub !== ua) return ub - ua;
+      return 0;
+    });
+
     contactsEl.textContent = '';
-    dmContacts.forEach(function (c) {
+    sortedContacts.forEach(function (c) {
       var thread = infoDmMessages[c.id] || [];
       var lastMsg = thread.length ? thread[thread.length - 1].text : 'No messages yet';
+      var unreadCount = (chatUnreadState.dmByPeer && chatUnreadState.dmByPeer[c.id]) ? (chatUnreadState.dmByPeer[c.id].count || 0) : 0;
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'info-dm-contact' + (c.id === activeDmPeerId ? ' active' : '');
 
+      var topRow = document.createElement('span');
+      topRow.className = 'info-dm-contact-top';
+
       var nm = document.createElement('span');
       nm.className = 'info-dm-contact-name';
       nm.textContent = c.name;
+      topRow.appendChild(nm);
+
+      if (unreadCount > 0) {
+        var uBadge = document.createElement('span');
+        uBadge.className = 'dm-unread-badge';
+        uBadge.textContent = fmtUnreadBadge(unreadCount);
+        topRow.appendChild(uBadge);
+      }
 
       var sub = document.createElement('span');
       sub.className = 'info-dm-contact-sub';
       sub.textContent = lastMsg;
 
-      btn.appendChild(nm);
+      btn.appendChild(topRow);
       btn.appendChild(sub);
       btn.addEventListener('click', function () {
         activeDmPeerId = c.id;
@@ -3748,6 +3912,13 @@
     });
     if (commPanel) commPanel.hidden = (infoChatMode !== 'community');
     if (dmPanel) dmPanel.hidden = (infoChatMode !== 'personal');
+    if (infoChatMode === 'community' && infoChatMessages.length) {
+      var maxCommId = infoChatMessages.reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
+      if (maxCommId > 0) markCommunitySeen(maxCommId);
+    } else if (infoChatMode === 'personal' && activeDmPeerId && (infoDmMessages[activeDmPeerId] || []).length) {
+      var maxDmId = infoDmMessages[activeDmPeerId].reduce(function (mx, m) { return Math.max(mx, Number(m.id) || 0); }, 0);
+      if (maxDmId > 0) markDmSeen(activeDmPeerId, maxDmId);
+    }
   }
 
   function openPersonalChatWith(authorName, peerDeviceId) {
@@ -4096,6 +4267,7 @@
     await loadData();
     renderAll();
     route();
+    startChatUnreadMonitor();
   }
 
   /* ---------- CSV Export Client Trigger ---------- */
@@ -4152,6 +4324,27 @@
     else if (S.tab === 'harvest') renderHarvestTable();
     else if (S.tab === 'monitor') renderMonitor();
     else if (S.tab === 'info') {
+      // WhatsApp-style jump: open directly to unread Personal DM if only DMs are unread, else Community
+      if (chatUnreadState.dmTotal > 0 && chatUnreadState.comm === 0) {
+        var unreadPeers = Object.values(chatUnreadState.dmByPeer || {})
+          .filter(function (p) { return p && p.count > 0; })
+          .sort(function (a, b) { return (b.latestId || 0) - (a.latestId || 0); });
+        if (unreadPeers.length) {
+          var topPeer = unreadPeers[0];
+          if (!dmContacts.some(function (c) { return c.id === topPeer.deviceId; })) {
+            dmContacts.unshift({
+              id: topPeer.deviceId,
+              deviceId: topPeer.deviceId,
+              name: topPeer.name || topPeer.deviceId,
+              role: 'Farm Member · ' + topPeer.deviceId
+            });
+          }
+          activeDmPeerId = topPeer.deviceId;
+          switchInfoChatMode('personal');
+        }
+      } else if (chatUnreadState.comm > 0) {
+        switchInfoChatMode('community');
+      }
       renderInfoChat();
       startChatPolling();
       if (!getChatNickname()) openChatNickModal();
