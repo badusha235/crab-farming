@@ -292,22 +292,57 @@ function loadClients() {
   return [];
 }
 
-function saveClientRecord(result) {
+function saveClientRecord(result, extraFields) {
   const list = loadClients();
   const p = result.payload;
-  const idx = list.findIndex(x => x.deviceId === p.d);
+  const targetId = String(p.d || '').toUpperCase();
+  const idx = list.findIndex(x => String(x.deviceId || '').toUpperCase() === targetId);
+  const prev = idx >= 0 ? list[idx] : null;
+  const extra = extraFields || {};
   const rec = {
     client: p.c,
     deviceId: p.d,
     expiresAt: p.e,
     blocked: !!p.b,
     code: result.code,
+    appVersion: extra.appVersion !== undefined ? extra.appVersion : (prev && prev.appVersion ? prev.appVersion : undefined),
+    appVersionCode: extra.appVersionCode !== undefined ? extra.appVersionCode : (prev && prev.appVersionCode ? prev.appVersionCode : undefined),
+    lastSeenAt: extra.lastSeenAt !== undefined ? extra.lastSeenAt : (prev && prev.lastSeenAt ? prev.lastSeenAt : undefined),
     updatedAt: new Date().toISOString()
   };
   if (idx >= 0) list[idx] = rec;
   else list.unshift(rec);
   fs.writeFileSync(CLIENTS_FILE, JSON.stringify(list, null, 2), 'utf8');
   return list;
+}
+
+function recordClientPing(deviceId, rawVer, rawVerCode) {
+  const list = loadClients();
+  const targetId = String(deviceId || '').toUpperCase();
+  const idx = list.findIndex(x => String(x.deviceId || '').toUpperCase() === targetId);
+  if (idx < 0) return;
+
+  const rec = list[idx];
+  const ver = String(rawVer || '').trim().slice(0, 24);
+  const parsedCode = parseInt(rawVerCode, 10);
+  const verCode = !isNaN(parsedCode) && parsedCode > 0 ? parsedCode : null;
+  const nowIso = new Date().toISOString();
+  const prevSeenMs = rec.lastSeenAt ? Date.parse(rec.lastSeenAt) : 0;
+  const seenStale = !prevSeenMs || isNaN(prevSeenMs) || (Date.now() - prevSeenMs >= 5 * 60 * 1000);
+
+  let changed = false;
+  if (ver && rec.appVersion !== ver) {
+    rec.appVersion = ver;
+    changed = true;
+  }
+  if (verCode && rec.appVersionCode !== verCode) {
+    rec.appVersionCode = verCode;
+    changed = true;
+  }
+  if (changed || seenStale) {
+    rec.lastSeenAt = nowIso;
+    fs.writeFileSync(CLIENTS_FILE, JSON.stringify(list, null, 2), 'utf8');
+  }
 }
 
 const HTML = `<!doctype html>
@@ -548,6 +583,8 @@ const HTML = `<!doctype html>
     .pill.blk { background: var(--danger-bg); color: var(--danger-text); }
     .pill.info { background: #e0f2fe; color: #0369a1; }
     .pill.warn { background: var(--warn-bg); color: var(--warn-text); }
+    .pill.muted { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
+    .ver-meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
 
     /* Version preview card */
     .preview-card {
@@ -1563,14 +1600,38 @@ const HTML = `<!doctype html>
       }
     }
 
+    function formatClientVersionCell(c) {
+      var hasVer = !!(c.appVersion || c.appVersionCode);
+      var seenHtml = c.lastSeenAt
+        ? '<div class="ver-meta">Seen ' + esc(formatExpiry(c.lastSeenAt)) + '</div>'
+        : '';
+      if (!hasVer) {
+        return '<span class="pill muted">Pre-1.5.4 / Unknown</span>' + seenHtml;
+      }
+      var verName = c.appVersion ? ('v' + String(c.appVersion).replace(/^v/i, '')) : 'v?';
+      var vCode = parseInt(c.appVersionCode, 10) || 0;
+      var latestCode = parseInt(currentVersion && currentVersion.versionCode, 10) || 0;
+      var lbl = verName + (vCode ? ' (' + vCode + ')' : '');
+      var cls = 'info';
+      if (latestCode > 0 && vCode >= latestCode) {
+        cls = 'ok';
+      } else if (latestCode > 0 && vCode > 0 && vCode < latestCode) {
+        cls = 'warn';
+        lbl += ' · Outdated';
+      }
+      return '<span class="pill ' + cls + '">' + esc(lbl) + '</span>' + seenHtml;
+    }
+
     function buildClientRow(c) {
       var badge = c.blocked
         ? '<span class="pill blk">BLOCKED</span>'
         : '<span class="pill ok">Active · ' + esc(formatExpiry(c.expiresAt)) + '</span>';
+      var verCell = formatClientVersionCell(c);
       var idArg = JSON.stringify(c.deviceId).replace(/"/g, '&quot;');
       return '<tr>' +
         '<td><strong>' + esc(c.client) + '</strong></td>' +
         '<td><code class="dev">' + esc(c.deviceId) + '</code></td>' +
+        '<td>' + verCell + '</td>' +
         '<td>' + badge + '</td>' +
         '<td><div class="actions-cell">' +
           '<button class="btn sm ghost" onclick="editClient(' + idArg + ')">Edit</button>' +
@@ -1590,7 +1651,7 @@ const HTML = `<!doctype html>
         if (filter === 'active' && c.blocked) return false;
         if (filter === 'blocked' && !c.blocked) return false;
         if (q) {
-          var hay = ((c.client || '') + ' ' + (c.deviceId || '')).toLowerCase();
+          var hay = ((c.client || '') + ' ' + (c.deviceId || '') + ' ' + (c.appVersion || '')).toLowerCase();
           if (hay.indexOf(q) === -1) return false;
         }
         return true;
@@ -1605,7 +1666,7 @@ const HTML = `<!doctype html>
       if (clPage < 1) clPage = 1;
       var start = (clPage - 1) * TABLE_PAGE_SIZE;
       var slice = list.slice(start, start + TABLE_PAGE_SIZE);
-      wrap.innerHTML = '<table><thead><tr><th>Client</th><th>Device ID</th><th>Status / Expiry</th><th>Actions</th></tr></thead><tbody>' +
+      wrap.innerHTML = '<table><thead><tr><th>Client</th><th>Device ID</th><th>App Version</th><th>Status / Expiry</th><th>Actions</th></tr></thead><tbody>' +
         slice.map(buildClientRow).join('') + '</tbody></table>';
       pager.hidden = false;
       document.getElementById('cl-pager-info').textContent = 'Page ' + clPage + ' of ' + totalPages + ' · ' + list.length + ' total';
@@ -1639,7 +1700,7 @@ const HTML = `<!doctype html>
       if (rcPage < 1) rcPage = 1;
       var start = (rcPage - 1) * TABLE_PAGE_SIZE;
       var slice = clientsCache.slice(start, start + TABLE_PAGE_SIZE);
-      recentWrap.innerHTML = '<table><thead><tr><th>Client</th><th>Device ID</th><th>Status / Expiry</th><th>Actions</th></tr></thead><tbody>' +
+      recentWrap.innerHTML = '<table><thead><tr><th>Client</th><th>Device ID</th><th>App Version</th><th>Status / Expiry</th><th>Actions</th></tr></thead><tbody>' +
         slice.map(buildClientRow).join('') + '</tbody></table>';
       pager.hidden = false;
       document.getElementById('rc-pager-info').textContent = 'Page ' + rcPage + ' of ' + totalPages + ' · ' + clientsCache.length + ' total';
@@ -1715,6 +1776,10 @@ const HTML = `<!doctype html>
       var notesHtml = sanitizeClientHtml(v.notes || '');
       document.getElementById('pv-notes').innerHTML = notesHtml || 'No release notes specified.';
       document.getElementById('pv-url').textContent = v.apkUrl || 'No APK URL configured';
+      if (clientsCache && clientsCache.length) {
+        renderDashboard();
+        renderClients();
+      }
     }
 
     async function loadClients() {
@@ -2134,6 +2199,10 @@ const server = http.createServer((req, res) => {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: 'License not found for ' + deviceId }));
     }
+    try {
+      const reqUrl = new URL(req.url, 'http://localhost');
+      recordClientPing(deviceId, reqUrl.searchParams.get('v'), reqUrl.searchParams.get('vc'));
+    } catch (e) {}
     res.writeHead(200, {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store'
@@ -2338,7 +2407,8 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       try {
         const list = loadClients();
-        if (!list.some(c => (c.deviceId || '').toUpperCase() === oldId)) {
+        const prevRec = list.find(c => (c.deviceId || '').toUpperCase() === oldId);
+        if (!prevRec) {
           res.writeHead(404, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ error: 'Client not found' }));
         }
@@ -2349,7 +2419,11 @@ const server = http.createServer((req, res) => {
           const cleaned = list.filter(c => (c.deviceId || '').toUpperCase() !== oldId);
           fs.writeFileSync(CLIENTS_FILE, JSON.stringify(cleaned, null, 2), 'utf8');
         }
-        saveClientRecord(result);
+        saveClientRecord(result, {
+          appVersion: prevRec.appVersion,
+          appVersionCode: prevRec.appVersionCode,
+          lastSeenAt: prevRec.lastSeenAt
+        });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, result, clients: loadClients() }));
       } catch (e) {

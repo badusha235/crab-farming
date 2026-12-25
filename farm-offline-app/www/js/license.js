@@ -14,8 +14,8 @@
   var LICENSE_CODE_KEY = 'crab_offline_license_code_v1';
   var LAST_SEEN_KEY = 'crab_offline_last_seen_ms_v1';
   var REVOKED_AT_KEY = 'crab_offline_revoked_at_ms_v1';
-  var APP_VERSION_CODE = 9;
-  var APP_VERSION_NAME = '1.5.4';
+  var APP_VERSION_CODE = 10;
+  var APP_VERSION_NAME = '1.5.5';
   // Production license & update server URL
   var LICENSE_SERVER_BASE = 'https://license.bmaker.in';
 
@@ -219,7 +219,9 @@
     // ONLY network call allowed in farm-offline-app: checks license server for renewal or remote block
     checkOnlineUpdate: async function () {
       var deviceId = getDeviceId();
-      var url = LICENSE_SERVER_BASE + '/licenses/' + encodeURIComponent(deviceId) + '.json?t=' + Date.now();
+      var url = LICENSE_SERVER_BASE + '/licenses/' + encodeURIComponent(deviceId) + '.json?t=' + Date.now()
+        + '&v=' + encodeURIComponent(APP_VERSION_NAME)
+        + '&vc=' + encodeURIComponent(APP_VERSION_CODE);
       var resp = await fetchWithTimeout(url, { method: 'GET' }, 4000);
       if (!resp.ok) {
         throw new Error('No online license update found (' + resp.status + ')');

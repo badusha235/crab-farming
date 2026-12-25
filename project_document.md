@@ -281,6 +281,8 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-25**: Bumped `farm-offline-app` to `versionCode: 10` (`versionName: "1.5.5"`) in `www/js/license.js` and `android/app/build.gradle`.
+- **2026-12-25**: Added live **App Version** tracking in the License Portal (`farm-offline-app/www/js/license.js` & `farm-license-tool/server.js`): mobile `checkOnlineUpdate()` appends `&v=<versionName>&vc=<versionCode>` on `GET /licenses/<DEVICE_ID>.json`, `recordClientPing()` persists `appVersion`, `appVersionCode`, and `lastSeenAt` in `clients.json` (preserved across edits/renewals/blocks), and the portal **Recent Clients** and **Saved Clients** tables show green/amber/gray **App Version** pills with search support.
 - **2026-12-25**: Bumped `farm-offline-app` to `versionCode: 9` (`versionName: "1.5.4"`) in `www/js/license.js` and `android/app/build.gradle`.
 - **2026-12-25**: Restricted the `#btn-params` header icon button (`farm-offline-app/www/index.html`, `css/style.css`, `js/app.js`) so it only appears on **Dashboard** and **Parameters**, keeping other tabs' headers uncluttered with only Settings.
 - **2026-12-25**: Added Option A **Coming Soon · IoT Module** hero banner (`.mon-cs-banner`) and `SAMPLE PREVIEW` badges (`.mon-sample-badge`, `.mon-sample-pill`) to the **Monitor** tab (`farm-offline-app/www/index.html`, `css/style.css`) so users clearly see live IoT monitoring is upcoming while gauges and controls remain visible as interactive preview UI.
