@@ -238,7 +238,10 @@
 
   function ensureCustomSelectWrap(selectEl, existingWrap) {
     var wrap = existingWrap || selectEl._ddWrap;
-    if (wrap) return wrap;
+    if (wrap) {
+      selectEl.hidden = true;
+      return wrap;
+    }
     wrap = document.createElement('div');
     wrap.className = 'size-dd';
     wrap.innerHTML =
@@ -654,7 +657,6 @@
     }
     if (sel.innerHTML !== html) sel.innerHTML = html;
     sel.value = String(S.boxRangeIdx);
-    sel.hidden = false;
     syncCustomSelect(sel, { hidden: false, alignRight: true });
   }
 

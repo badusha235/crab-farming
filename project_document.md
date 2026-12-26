@@ -281,6 +281,8 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-26**: Bumped `farm-offline-app` to `versionCode: 11` (`versionName: "1.5.6"`) in `www/js/license.js` and `android/app/build.gradle`.
+- **2026-12-26**: Fixed duplicate `#box-range` filter dropdown bug in `farm-offline-app/www/js/app.js` when switching to >50 / 500 boxes (`renderBoxRangeSelect` was setting `sel.hidden = false` while `ensureCustomSelectWrap` returned early without re-hiding the native `<select>`).
 - **2026-12-25**: Bumped `farm-offline-app` to `versionCode: 10` (`versionName: "1.5.5"`) in `www/js/license.js` and `android/app/build.gradle`.
 - **2026-12-25**: Added live **App Version** tracking in the License Portal (`farm-offline-app/www/js/license.js` & `farm-license-tool/server.js`): mobile `checkOnlineUpdate()` appends `&v=<versionName>&vc=<versionCode>` on `GET /licenses/<DEVICE_ID>.json`, `recordClientPing()` persists `appVersion`, `appVersionCode`, and `lastSeenAt` in `clients.json` (preserved across edits/renewals/blocks), and the portal **Recent Clients** and **Saved Clients** tables show green/amber/gray **App Version** pills with search support.
 - **2026-12-25**: Bumped `farm-offline-app` to `versionCode: 9` (`versionName: "1.5.4"`) in `www/js/license.js` and `android/app/build.gradle`.

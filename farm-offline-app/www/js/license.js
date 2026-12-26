@@ -14,8 +14,8 @@
   var LICENSE_CODE_KEY = 'crab_offline_license_code_v1';
   var LAST_SEEN_KEY = 'crab_offline_last_seen_ms_v1';
   var REVOKED_AT_KEY = 'crab_offline_revoked_at_ms_v1';
-  var APP_VERSION_CODE = 10;
-  var APP_VERSION_NAME = '1.5.5';
+  var APP_VERSION_CODE = 11;
+  var APP_VERSION_NAME = '1.5.6';
   // Production license & update server URL
   var LICENSE_SERVER_BASE = 'https://license.bmaker.in';
 
