@@ -233,12 +233,37 @@ function requestBasicAuth(res) {
   res.end('Authentication required');
 }
 
+const FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1f3a"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <path d="M20 20 A17 17 0 0 1 44 20" fill="none" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M25 25 A10 10 0 0 1 39 25" fill="none" stroke="#7dd3fc" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="32" cy="29" r="2.6" fill="#38bdf8"/>
+  <path d="M20 40 C14 38 12 33 14 29 C16 26 20 28 19 32 C21 31 23 34 21 37" fill="none" stroke="#fb923c" stroke-width="3" stroke-linecap="round"/>
+  <path d="M44 40 C50 38 52 33 50 29 C48 26 44 28 45 32 C43 31 41 34 43 37" fill="none" stroke="#fb923c" stroke-width="3" stroke-linecap="round"/>
+  <path d="M19 44 L12 47 M20 49 L14 53" fill="none" stroke="#ea580c" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M45 44 L52 47 M44 49 L50 53" fill="none" stroke="#ea580c" stroke-width="2.8" stroke-linecap="round"/>
+  <ellipse cx="32" cy="46" rx="13" ry="9" fill="#ff5722"/>
+  <ellipse cx="32" cy="43.5" rx="9" ry="5" fill="#ff8a50" opacity="0.5"/>
+  <circle cx="27.5" cy="38" r="2.3" fill="#0b1f3a"/>
+  <circle cx="36.5" cy="38" r="2.3" fill="#0b1f3a"/>
+  <circle cx="27" cy="37.5" r="0.8" fill="#ffffff"/>
+  <circle cx="36" cy="37.5" r="0.8" fill="#ffffff"/>
+</svg>`;
+
 const LOGIN_HTML = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign In · Crab Farm IoT Hub</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="alternate icon" href="/favicon.svg">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -279,7 +304,7 @@ const LOGIN_HTML = `<!doctype html>
 <body>
   <form class="card" onsubmit="doLogin(event)">
     <div class="brand">
-      <div class="brand-icon">🦀</div>
+      <div class="brand-icon"><img src="/favicon.svg" alt="IoT" style="width:44px;height:44px;border-radius:12px;display:block"></div>
       <div>
         <h1>Crab Farm IoT Hub</h1>
         <p>Sign in to manage client ESP32 controllers</p>
@@ -581,6 +606,8 @@ const ADMIN_HTML = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Crab Farm IoT Hub Admin</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="alternate icon" href="/favicon.svg">
 <style>
   * { box-sizing:border-box; }
   body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#f1f5f9; color:#0f172a; padding:20px; }
@@ -641,12 +668,15 @@ const ADMIN_HTML = `<!doctype html>
 <body>
 <div class="wrap">
   <div class="head">
-    <div>
-      <h1>
-        Crab Farm IoT Hub Admin
-        <span id="sync-badge" class="sync-pill">Syncing license.bmaker.in...</span>
-      </h1>
-      <p>Select a licensed farm from <strong>license.bmaker.in</strong> to view &amp; add its ESP32 controllers.</p>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <img src="/favicon.svg" alt="Crab Farm IoT" style="width:42px;height:42px;border-radius:11px;flex-shrink:0">
+      <div>
+        <h1>
+          Crab Farm IoT Hub Admin
+          <span id="sync-badge" class="sync-pill">Syncing license.bmaker.in...</span>
+        </h1>
+        <p>Select a licensed farm from <strong>license.bmaker.in</strong> to view &amp; add its ESP32 controllers.</p>
+      </div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <button class="sec" onclick="loadAll()">Refresh</button>
@@ -1304,7 +1334,15 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // ---------- ADMIN LOGIN / SESSION ROUTES ----------
+  // ---------- PUBLIC FAVICON & ADMIN LOGIN / SESSION ROUTES ----------
+  if ((req.method === 'GET' || req.method === 'HEAD') && (urlPath === '/favicon.svg' || urlPath === '/favicon.ico')) {
+    res.writeHead(200, {
+      'Content-Type': 'image/svg+xml',
+      'Cache-Control': 'public, max-age=86400'
+    });
+    return res.end(req.method === 'HEAD' ? undefined : FAVICON_SVG);
+  }
+
   if (req.method === 'GET' && urlPath === '/login') {
     if (isAdminAuth(req)) {
       res.writeHead(302, { Location: '/' });
