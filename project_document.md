@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-27**: Bumped `farm-offline-app` to `versionCode: 13` (`versionName: "1.5.8"`) in `www/js/license.js` and `android/app/build.gradle` with **Multi-Phone Cloud Team Sync** ready for APK release.
 - **2026-12-27**: Polished unified `farm-license-tool/server.js` UI (`input[type=search]` styling, `.pill.exp`/`.pill.off` colors, `.mod-chk` sensor chips, responsive form stacking, and single topbar `Refresh` button).
 - **2026-12-27**: Unified **IoT Controllers** (`#view-iot`, `/api/iot-admin/*`) and **Cloud Team Sync** (`#view-sync`, `/api/sync-admin/*`) directly into the License Portal sidebar (`farm-license-tool/server.js`), and added `PUT /api/admin/farms/:farmId` (Edit Farm Group, max seats, owner, Join PIN) + clean async SQLite handle close before file unlink on delete (`farm-sync-server/server.js`, `test-sync.js`).
 - **2026-12-27**: Added **Option A Multi-Phone Cloud Team Sync** (`farm-sync-server/` on port `4570` + `farm-offline-app/www/js/offline-db.js`, `app.js`, `index.html`): per-farm isolated SQLite WAL databases (`data/farms/<FARM_ID>.sqlite`) with LRU handle eviction (max 15 open DBs), license verification + seat limits (`maxDevices`), collision-free per-phone record IDs, offline mutation outbox queue, automatic 8s incremental sync across multiple phones, and Settings → Cloud Team Sync UI.
