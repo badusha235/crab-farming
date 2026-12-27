@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-27**: Added **Option A Multi-Phone Cloud Team Sync** (`farm-sync-server/` on port `4570` + `farm-offline-app/www/js/offline-db.js`, `app.js`, `index.html`): per-farm isolated SQLite WAL databases (`data/farms/<FARM_ID>.sqlite`) with LRU handle eviction (max 15 open DBs), license verification + seat limits (`maxDevices`), collision-free per-phone record IDs, offline mutation outbox queue, automatic 8s incremental sync across multiple phones, and Settings → Cloud Team Sync UI.
 - **2026-12-27**: Added custom Crab + IoT Wi-Fi signal SVG favicon (`/favicon.svg` and `/favicon.ico`) and header brand badge to `farm-iot-server/server.js` (`iot.bmaker.in`).
 - **2026-12-27**: Bumped `farm-offline-app` to `versionCode: 12` (`versionName: "1.5.7"`) in `www/js/license.js` and `android/app/build.gradle`, fixed `fetchIotState()` in `farm-offline-app/www/js/app.js` to persist updated controller names/roles via `saveIotConfig(cfg)`, prevented duplicate `name`/`roleLabel` display in `#iot-devices-list`, and prioritized `d.name` for telemetry history labels.
 - **2026-12-27**: Updated ESP32 firmware ([crab_farm_iot.ino](file:///c:/Users/Beinex%20Consulting/Pictures/Bharath/Crab_farming/farm-iot-esp32/crab_farm_iot/crab_farm_iot.ino)) for combined **Water Temp (`GPIO 4`) + ZJS201 Water Flow (`GPIO 22` / `D22`)**: added `ENABLE_TEMP_SENSOR` & `FLOW_USE_PULLUP` (`3V3` mode), DS18B20 auto-recovery on `nan`, and verbose Serial output showing `Flow L/h`, raw `pulses`, and `http.errorToString(code)`.

@@ -1098,6 +1098,37 @@
       <button type="button" class="chip" id="s-theme-dark" data-theme="night" aria-pressed="false">🌙 Dark</button>
     </div>
 
+    <h3>Cloud Team Sync <small>(Multi-Phone)</small></h3>
+    <div class="box-fmt-card" id="s-cloud-sync-card">
+      <p class="muted" id="s-sync-status" style="margin:0 0 8px;font-size:12.5px">Local Only (Offline)</p>
+      <div id="s-sync-disconnected" style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="field" style="margin:0">
+            <label class="lbl" for="sync-farm-id">Farm ID</label>
+            <input id="sync-farm-id" type="text" maxlength="20" autocomplete="off" placeholder="e.g. FARM-1001" style="text-transform:uppercase">
+          </div>
+          <div class="field" style="margin:0">
+            <label class="lbl" for="sync-pin">Join PIN</label>
+            <input id="sync-pin" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="e.g. 482910">
+          </div>
+        </div>
+        <div class="field" style="margin:0">
+          <label class="lbl" for="sync-label">Staff / Phone Label</label>
+          <input id="sync-label" type="text" maxlength="32" autocomplete="off" placeholder="e.g. Phone 1 · Owner">
+        </div>
+        <div class="field" style="margin:0">
+          <label class="lbl" for="sync-url">Sync Server URL</label>
+          <input id="sync-url" type="url" autocomplete="off" placeholder="https://sync.bmaker.in">
+        </div>
+        <p id="sync-err" style="margin:0;color:#dc2626;font-size:12px;font-weight:600" hidden></p>
+        <button type="button" class="btn primary small" id="btn-sync-join">Connect Cloud Sync</button>
+      </div>
+      <div id="s-sync-connected" hidden style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn primary small" id="btn-sync-now">Sync Now</button>
+        <button type="button" class="btn small danger ghost" id="btn-sync-leave">Disconnect</button>
+      </div>
+    </div>
+
     <h3>License &amp; Backup</h3>
     <p class="muted" id="s-lic-info" style="margin:0;font-size:12.5px">Checking license...</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">

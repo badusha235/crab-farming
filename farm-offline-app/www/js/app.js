@@ -4814,6 +4814,7 @@
         }
       });
     }
+    if (typeof renderCloudSyncSettings === 'function') renderCloudSyncSettings();
     $('#settings').hidden = false;
   }
 
@@ -4863,6 +4864,7 @@
     renderAll();
     route();
     startChatUnreadMonitor();
+    if (typeof startCloudSyncLoop === 'function') startCloudSyncLoop();
   }
 
   /* ---------- CSV Export Client Trigger ---------- */
@@ -6229,6 +6231,15 @@
     if ($('#s-backup-export')) {
       $('#s-backup-export').addEventListener('click', downloadJsonBackup);
     }
+    if ($('#btn-sync-join')) {
+      $('#btn-sync-join').addEventListener('click', joinCloudSync);
+    }
+    if ($('#btn-sync-now')) {
+      $('#btn-sync-now').addEventListener('click', function () { syncCloudNow(true); });
+    }
+    if ($('#btn-sync-leave')) {
+      $('#btn-sync-leave').addEventListener('click', leaveCloudSync);
+    }
     if ($('#s-backup-import')) {
       $('#s-backup-import').addEventListener('click', function () {
         if ($('#s-backup-file')) $('#s-backup-file').click();
@@ -6376,6 +6387,7 @@
       if (!document.hidden) {
         enforceLicenseGate();
         runUpdateCheck();
+        if (getCloudSyncCfg()) syncCloudNow(false);
       }
     });
     setInterval(function () {
@@ -6384,6 +6396,209 @@
       window.CrabApi.checkConnection();
       if (getIotConfig()) fetchIotState();
     }, 60000);
+  }
+
+  /* ---------- Multi-Phone Cloud Team Sync ---------- */
+  var SYNC_CFG_KEY = 'crab_cloud_sync_v1';
+  var DEFAULT_SYNC_SERVER = 'https://sync.bmaker.in';
+  var cloudSyncTimer = null;
+  var cloudSyncPushDebounce = null;
+  var cloudSyncBusy = false;
+
+  function getCloudSyncCfg() {
+    try {
+      var raw = localStorage.getItem(SYNC_CFG_KEY);
+      if (!raw) return null;
+      var p = JSON.parse(raw);
+      return (p && p.farmId) ? p : null;
+    } catch (e) { return null; }
+  }
+
+  function saveCloudSyncCfg(cfg) {
+    try {
+      if (!cfg) localStorage.removeItem(SYNC_CFG_KEY);
+      else localStorage.setItem(SYNC_CFG_KEY, JSON.stringify(cfg));
+    } catch (e) {}
+  }
+
+  function renderCloudSyncSettings() {
+    var stEl = $('#s-sync-status');
+    var disEl = $('#s-sync-disconnected');
+    var conEl = $('#s-sync-connected');
+    var errEl = $('#sync-err');
+    if (errEl) errEl.hidden = true;
+    var cfg = getCloudSyncCfg();
+    var outCount = (window.CrabApi && window.CrabApi.getSyncOutbox) ? window.CrabApi.getSyncOutbox().length : 0;
+
+    if (!cfg) {
+      if (stEl) stEl.textContent = 'Local Only (Offline)';
+      if (disEl) disEl.hidden = false;
+      if (conEl) conEl.hidden = true;
+      if ($('#sync-url') && !$('#sync-url').value) $('#sync-url').value = DEFAULT_SYNC_SERVER;
+      return;
+    }
+    if (disEl) disEl.hidden = true;
+    if (conEl) conEl.hidden = false;
+    if (stEl) {
+      var seatTxt = cfg.deviceCount ? (' · ' + cfg.deviceCount + '/' + (cfg.maxDevices || 4) + ' phones') : '';
+      var pendTxt = outCount ? (' · ' + outCount + ' pending') : ' · Synced';
+      stEl.textContent = cfg.farmId + (cfg.farmName ? (' (' + cfg.farmName + ')') : '') + seatTxt + pendTxt;
+    }
+  }
+
+  async function syncCloudNow(showFeedback) {
+    var cfg = getCloudSyncCfg();
+    if (!cfg || cloudSyncBusy) return;
+    var devId = getIotDeviceId();
+    if (!devId) return;
+    cloudSyncBusy = true;
+    var base = String(cfg.serverBase || DEFAULT_SYNC_SERVER).replace(/\/+$/, '');
+    try {
+      var outbox = window.CrabApi.getSyncOutbox ? window.CrabApi.getSyncOutbox() : [];
+      if (outbox.length) {
+        var rPush = await fetch(base + '/api/sync/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceId: devId, farmId: cfg.farmId, label: cfg.label || 'Phone', ops: outbox })
+        });
+        var dPush = await rPush.json().catch(function () { return {}; });
+        if (!rPush.ok) throw new Error(dPush.error || ('Push HTTP ' + rPush.status));
+        if (Array.isArray(dPush.ackOpIds) && window.CrabApi.ackSyncOutbox) {
+          window.CrabApi.ackSyncOutbox(dPush.ackOpIds);
+        }
+      }
+
+      var rPull = await fetch(base + '/api/sync/pull?deviceId=' + encodeURIComponent(devId) + '&farmId=' + encodeURIComponent(cfg.farmId) + '&since=' + encodeURIComponent(cfg.lastSeq || 0) + '&t=' + Date.now());
+      var dPull = await rPull.json().catch(function () { return {}; });
+      if (!rPull.ok) throw new Error(dPull.error || ('Pull HTTP ' + rPull.status));
+
+      var changes = Array.isArray(dPull.changes) ? dPull.changes : [];
+      var applied = 0;
+      if (changes.length && window.CrabApi.applySyncChanges) {
+        applied = await window.CrabApi.applySyncChanges(changes, devId);
+      }
+      if (typeof dPull.latestSeq === 'number') cfg.lastSeq = dPull.latestSeq;
+      if (dPull.farm) {
+        cfg.farmName = dPull.farm.name || cfg.farmName;
+        cfg.deviceCount = dPull.farm.deviceCount;
+        cfg.maxDevices = dPull.farm.maxDevices;
+      }
+      saveCloudSyncCfg(cfg);
+
+      if (applied > 0) {
+        await loadData();
+        renderAll();
+        if (showFeedback) toast('Synced ' + applied + ' update' + (applied === 1 ? '' : 's') + ' from team');
+      } else if (showFeedback) {
+        toast('Cloud Sync up to date (' + cfg.farmId + ')');
+      }
+      renderCloudSyncSettings();
+    } catch (err) {
+      if (showFeedback) toast('Sync offline: ' + (err && err.message ? err.message : 'Will retry'));
+      renderCloudSyncSettings();
+    } finally {
+      cloudSyncBusy = false;
+    }
+  }
+
+  async function joinCloudSync() {
+    var farmId = ($('#sync-farm-id') ? $('#sync-farm-id').value : '').trim().toUpperCase();
+    var pin = ($('#sync-pin') ? $('#sync-pin').value : '').trim();
+    var label = ($('#sync-label') ? $('#sync-label').value : '').trim() || 'Phone';
+    var urlBase = (($('#sync-url') ? $('#sync-url').value : '') || DEFAULT_SYNC_SERVER).trim().replace(/\/+$/, '');
+    var errEl = $('#sync-err');
+    var btn = $('#btn-sync-join');
+    if (!farmId || !pin) {
+      if (errEl) { errEl.textContent = 'Enter both Farm ID and Join PIN.'; errEl.hidden = false; }
+      return;
+    }
+    var devId = getIotDeviceId();
+    if (!devId) { toast('Device ID not ready'); return; }
+    if (errEl) errEl.hidden = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Connecting...'; }
+    try {
+      var rJoin = await fetch(urlBase + '/api/sync/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: devId, farmId: farmId, joinPin: pin, label: label })
+      });
+      var dJoin = await rJoin.json().catch(function () { return {}; });
+      if (!rJoin.ok) throw new Error(dJoin.error || ('Failed (' + rJoin.status + ')'));
+
+      var nextSeq = dJoin.latestSeq || 0;
+      if (dJoin.needsSeed && window.CrabApi.exportSyncSeedOps) {
+        var seedOps = await window.CrabApi.exportSyncSeedOps();
+        if (seedOps.length) {
+          var rSeed = await fetch(urlBase + '/api/sync/seed', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deviceId: devId, farmId: farmId, ops: seedOps })
+          });
+          var dSeed = await rSeed.json().catch(function () { return {}; });
+          if (rSeed.ok && typeof dSeed.latestSeq === 'number') nextSeq = dSeed.latestSeq;
+        }
+      } else {
+        var rSnap = await fetch(urlBase + '/api/sync/snapshot?deviceId=' + encodeURIComponent(devId) + '&farmId=' + encodeURIComponent(farmId));
+        var dSnap = await rSnap.json().catch(function () { return {}; });
+        if (rSnap.ok && Array.isArray(dSnap.records) && window.CrabApi.applySyncSnapshot) {
+          await window.CrabApi.applySyncSnapshot(dSnap.records);
+          if (typeof dSnap.latestSeq === 'number') nextSeq = dSnap.latestSeq;
+        }
+      }
+
+      saveCloudSyncCfg({
+        farmId: farmId,
+        serverBase: urlBase,
+        label: label,
+        lastSeq: nextSeq,
+        farmName: (dJoin.farm && dJoin.farm.name) || '',
+        deviceCount: (dJoin.farm && dJoin.farm.deviceCount) || 1,
+        maxDevices: (dJoin.farm && dJoin.farm.maxDevices) || 4
+      });
+      if ($('#sync-pin')) $('#sync-pin').value = '';
+      await loadData();
+      renderAll();
+      renderCloudSyncSettings();
+      startCloudSyncLoop();
+      toast('Cloud Sync connected to ' + farmId);
+    } catch (err) {
+      if (errEl) { errEl.textContent = err && err.message ? err.message : 'Could not connect'; errEl.hidden = false; }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Connect Cloud Sync'; }
+    }
+  }
+
+  async function leaveCloudSync() {
+    var cfg = getCloudSyncCfg();
+    if (!cfg) return;
+    var base = String(cfg.serverBase || DEFAULT_SYNC_SERVER).replace(/\/+$/, '');
+    try {
+      await fetch(base + '/api/sync/leave', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: getIotDeviceId(), farmId: cfg.farmId })
+      });
+    } catch (e) {}
+    saveCloudSyncCfg(null);
+    if (cloudSyncTimer) { clearInterval(cloudSyncTimer); cloudSyncTimer = null; }
+    renderCloudSyncSettings();
+    toast('Disconnected from Cloud Team Sync (local data kept)');
+  }
+
+  function startCloudSyncLoop() {
+    if (window.CrabApi && window.CrabApi.onSyncMutation && !startCloudSyncLoop._bound) {
+      startCloudSyncLoop._bound = true;
+      window.CrabApi.onSyncMutation(function () {
+        if (!getCloudSyncCfg()) return;
+        if (cloudSyncPushDebounce) clearTimeout(cloudSyncPushDebounce);
+        cloudSyncPushDebounce = setTimeout(function () { syncCloudNow(false); }, 500);
+      });
+    }
+    if (!getCloudSyncCfg() || cloudSyncTimer) return;
+    syncCloudNow(false);
+    cloudSyncTimer = setInterval(function () {
+      if (!document.hidden && getCloudSyncCfg()) syncCloudNow(false);
+    }, 8000);
   }
 
   startApp();

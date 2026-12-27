@@ -6,6 +6,11 @@
 
   var DB_STORAGE_KEY = 'crab_offline_store_v1';
   var SQLITE_DB_NAME = 'crab_offline';
+  var SYNC_CFG_KEY = 'crab_cloud_sync_v1';
+  var SYNC_OUTBOX_KEY = 'crab_sync_outbox_v1';
+  var SYNC_PREFIX_KEY = 'crab_sync_node_prefix_v1';
+  var syncMutationListeners = [];
+  var opCounter = 0;
 
   var DEFAULT_SPECIES = [
     'Mud crab (Scylla serrata)',
@@ -127,6 +132,174 @@
     }
   }
 
+  function getSyncNodePrefix() {
+    try {
+      var existing = parseInt(localStorage.getItem(SYNC_PREFIX_KEY) || '', 10);
+      if (existing >= 100 && existing <= 999) return existing;
+      var devId = localStorage.getItem('crab_offline_device_id_v1') || '';
+      var hash = 0;
+      for (var i = 0; i < devId.length; i++) hash = ((hash * 31) + devId.charCodeAt(i)) % 900;
+      var prefix = 100 + ((hash + Math.floor(Math.random() * 900)) % 900);
+      localStorage.setItem(SYNC_PREFIX_KEY, String(prefix));
+      return prefix;
+    } catch (e) {
+      return 100 + Math.floor(Math.random() * 900);
+    }
+  }
+
+  function nextSyncId(s, seqKey) {
+    if (!s.seq) s.seq = {};
+    var cur = parseInt(s.seq[seqKey], 10) || 1;
+    var prefix = getSyncNodePrefix();
+    var minBase = prefix * 1000000000;
+    var nextVal = cur >= minBase ? (cur + 1) : (minBase + cur);
+    s.seq[seqKey] = nextVal;
+    return nextVal;
+  }
+
+  function getSyncCfg() {
+    try {
+      var raw = localStorage.getItem(SYNC_CFG_KEY);
+      if (!raw) return null;
+      var p = JSON.parse(raw);
+      return (p && p.farmId) ? p : null;
+    } catch (e) { return null; }
+  }
+
+  function loadOutbox() {
+    try {
+      var raw = localStorage.getItem(SYNC_OUTBOX_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) { return []; }
+  }
+
+  function saveOutbox(list) {
+    try { localStorage.setItem(SYNC_OUTBOX_KEY, JSON.stringify(list || [])); } catch (e) {}
+  }
+
+  function queueSyncOp(entity, recId, deleted, dataObj) {
+    var cfg = getSyncCfg();
+    if (!cfg) return;
+    var key = String(recId);
+    var outbox = loadOutbox();
+    var op = {
+      opId: getSyncNodePrefix() + '-' + Date.now() + '-' + (++opCounter),
+      entity: entity,
+      recId: key,
+      deleted: !!deleted,
+      data: dataObj && typeof dataObj === 'object' ? JSON.parse(JSON.stringify(dataObj)) : {},
+      updatedAt: new Date().toISOString()
+    };
+    var idx = outbox.findIndex(function (x) { return x.entity === entity && x.recId === key; });
+    if (idx >= 0) outbox[idx] = op;
+    else outbox.push(op);
+    saveOutbox(outbox);
+    syncMutationListeners.forEach(function (fn) {
+      try { fn(outbox.length); } catch (e) {}
+    });
+  }
+
+  function packBoxEntity(s, boxNo) {
+    var b = s.boxes[boxNo];
+    if (!b) return null;
+    return {
+      box: b,
+      weights: (s.box_weights || []).filter(function (w) { return w.box_no === boxNo; }),
+      moults: (s.box_moults || []).filter(function (m) { return m.box_no === boxNo; }),
+      moves: (s.box_moves || []).filter(function (mv) { return mv.box_no === boxNo; })
+    };
+  }
+
+  function packHarvestEntity(s, hid) {
+    var h = (s.harvests || []).find(function (x) { return x.id === hid; });
+    if (!h) return null;
+    return {
+      harvest: h,
+      items: (s.harvest_items || []).filter(function (i) { return i.harvest_id === hid; }),
+      files: (s.harvest_files || []).filter(function (f) { return f.harvest_id === hid; }).map(function (f) {
+        return {
+          id: f.id,
+          harvest_id: f.harvest_id,
+          file_name: f.file_name,
+          file_url: (f.file_url && f.file_url.length <= 131072) ? f.file_url : '',
+          size_bytes: f.size_bytes || 0
+        };
+      })
+    };
+  }
+
+  function rebuildBatchNumbersMap(s) {
+    var map = {};
+    (s.inventory_crabs || []).forEach(function (c) {
+      if (c && c.status === 'stock' && c.batch_no) map[String(c.batch_no).toLowerCase()] = true;
+    });
+    Object.keys(s.boxes || {}).forEach(function (k) {
+      var b = s.boxes[k];
+      if (b && b.batch_no) map[String(b.batch_no).toLowerCase()] = true;
+    });
+    s.batch_numbers_in_use = map;
+  }
+
+  function applyEntityToStore(s, entity, recId, deleted, data) {
+    if (entity === 'settings') {
+      if (!deleted && data && typeof data === 'object') {
+        s.settings = Object.assign({}, s.settings, data, { id: 1 });
+      }
+      return;
+    }
+    if (entity === 'species') {
+      var sid = parseInt(recId, 10);
+      s.species = (s.species || []).filter(function (x) { return x.id !== sid; });
+      if (!deleted && data && data.name) s.species.push(data);
+      return;
+    }
+    if (entity === 'delivery') {
+      var did = parseInt(recId, 10);
+      s.deliveries = (s.deliveries || []).filter(function (x) { return x.id !== did; });
+      if (!deleted && data && data.id) s.deliveries.push(data);
+      return;
+    }
+    if (entity === 'crab') {
+      var cid = parseInt(recId, 10);
+      s.inventory_crabs = (s.inventory_crabs || []).filter(function (x) { return x.id !== cid; });
+      if (!deleted && data && data.id) s.inventory_crabs.push(data);
+      return;
+    }
+    if (entity === 'box') {
+      var boxNo = parseInt(recId, 10);
+      delete s.boxes[boxNo];
+      s.box_weights = (s.box_weights || []).filter(function (w) { return w.box_no !== boxNo; });
+      s.box_moults = (s.box_moults || []).filter(function (m) { return m.box_no !== boxNo; });
+      s.box_moves = (s.box_moves || []).filter(function (mv) { return mv.box_no !== boxNo; });
+      if (!deleted && data && data.box) {
+        s.boxes[boxNo] = data.box;
+        if (Array.isArray(data.weights)) s.box_weights = s.box_weights.concat(data.weights);
+        if (Array.isArray(data.moults)) s.box_moults = s.box_moults.concat(data.moults);
+        if (Array.isArray(data.moves)) s.box_moves = s.box_moves.concat(data.moves);
+      }
+      return;
+    }
+    if (entity === 'dead_log') {
+      var dlid = parseInt(recId, 10);
+      if (!Array.isArray(s.dead_logs)) s.dead_logs = [];
+      s.dead_logs = s.dead_logs.filter(function (x) { return x.id !== dlid; });
+      if (!deleted && data && data.id) s.dead_logs.push(data);
+      return;
+    }
+    if (entity === 'harvest') {
+      var hid = parseInt(recId, 10);
+      s.harvests = (s.harvests || []).filter(function (x) { return x.id !== hid; });
+      s.harvest_items = (s.harvest_items || []).filter(function (i) { return i.harvest_id !== hid; });
+      s.harvest_files = (s.harvest_files || []).filter(function (f) { return f.harvest_id !== hid; });
+      if (!deleted && data && data.harvest) {
+        s.harvests.push(data.harvest);
+        if (Array.isArray(data.items)) s.harvest_items = s.harvest_items.concat(data.items);
+        if (Array.isArray(data.files)) s.harvest_files = s.harvest_files.concat(data.files);
+      }
+    }
+  }
+
   var initPromise = (async function () {
     await initNativeSqlite();
     loadStoreSync();
@@ -232,6 +405,7 @@
         ph_max: patch.ph_max !== undefined ? patch.ph_max : cur.ph_max
       };
       persistStore();
+      queueSyncOp('settings', '1', false, s.settings);
       return Object.assign({}, s.settings);
     },
 
@@ -247,9 +421,10 @@
       if (!clean) throw new Error('Species name is required');
       var existing = s.species.find(function (sp) { return sp.name.toLowerCase() === clean.toLowerCase(); });
       if (existing) return existing;
-      var sp = { id: s.seq.species++, name: clean };
+      var sp = { id: nextSyncId(s, 'species'), name: clean };
       s.species.push(sp);
       persistStore();
+      queueSyncOp('species', sp.id, false, sp);
       return sp;
     },
 
@@ -299,14 +474,21 @@
       var delId = parseInt(id, 10);
       var idx = s.deliveries.findIndex(function (d) { return d.id === delId; });
       if (idx === -1) throw new Error('Delivery not found');
+      var removedCrabIds = [];
       s.inventory_crabs = s.inventory_crabs.filter(function (c) {
-        if (c.delivery_id === delId && c.status === 'stock' && c.batch_no) {
-          delete s.batch_numbers_in_use[c.batch_no.toLowerCase()];
+        if (c.delivery_id === delId) {
+          removedCrabIds.push(c.id);
+          if (c.status === 'stock' && c.batch_no) {
+            delete s.batch_numbers_in_use[c.batch_no.toLowerCase()];
+          }
+          return false;
         }
-        return c.delivery_id !== delId;
+        return true;
       });
       s.deliveries.splice(idx, 1);
       persistStore();
+      queueSyncOp('delivery', delId, true, { id: delId });
+      removedCrabIds.forEach(function (cid) { queueSyncOp('crab', cid, true, { id: cid }); });
       return { success: true };
     },
 
@@ -337,7 +519,7 @@
       });
 
       var del = {
-        id: s.seq.deliveries++,
+        id: nextSyncId(s, 'deliveries'),
         seller: sName,
         received_date: receivedDate,
         created_by: null,
@@ -350,7 +532,7 @@
         var expDays = (c.expected_days !== null && c.expected_days !== undefined && c.expected_days !== '')
           ? Math.max(1, parseInt(c.expected_days, 10) || 0) : null;
         var row = {
-          id: s.seq.inventory_crabs++,
+          id: nextSyncId(s, 'inventory_crabs'),
           delivery_id: del.id,
           batch_no: bn,
           species: c.species || species || DEFAULT_SPECIES[0],
@@ -369,6 +551,8 @@
       });
 
       persistStore();
+      queueSyncOp('delivery', del.id, false, del);
+      createdCrabs.forEach(function (row) { queueSyncOp('crab', row.id, false, row); });
       return { delivery: del, crabs: createdCrabs };
     },
 
@@ -399,6 +583,7 @@
       if (patch.notes !== undefined) crab.notes = String(patch.notes || '').trim();
 
       persistStore();
+      queueSyncOp('crab', crab.id, false, crab);
       return Object.assign({}, crab);
     },
 
@@ -414,6 +599,7 @@
       }
       s.inventory_crabs.splice(idx, 1);
       persistStore();
+      queueSyncOp('crab', cid, true, { id: cid });
       return { success: true };
     },
 
@@ -458,10 +644,16 @@
         crab.status = 'moved';
         crab.moved_to_box = boxNo;
         crab.moved_date = stockDate;
-        moved.push({ box_no: boxNo, status: 'growing', batch_no: crab.batch_no });
+        moved.push({ box_no: boxNo, status: 'growing', batch_no: crab.batch_no, crab_id: crab.id });
       });
 
       persistStore();
+      moved.forEach(function (mv) {
+        var movedCrab = s.inventory_crabs.find(function (c) { return c.id === mv.crab_id; });
+        if (movedCrab) queueSyncOp('crab', movedCrab.id, false, movedCrab);
+        var packed = packBoxEntity(s, mv.box_no);
+        if (packed) queueSyncOp('box', mv.box_no, false, packed);
+      });
       return { success: true, moved: moved };
     },
 
@@ -534,7 +726,7 @@
         data.weights.forEach(function (w) {
           if (w.weighed_on && w.weight_g) {
             s.box_weights.push({
-              id: s.seq.box_weights++,
+              id: nextSyncId(s, 'box_weights'),
               box_no: boxNo,
               weighed_on: w.weighed_on,
               weight_g: parseInt(w.weight_g, 10)
@@ -547,7 +739,7 @@
         s.box_moults = s.box_moults.filter(function (m) { return m.box_no !== boxNo; });
         data.moults.forEach(function (mDate) {
           if (mDate) {
-            s.box_moults.push({ id: s.seq.box_moults++, box_no: boxNo, moulted_on: mDate });
+            s.box_moults.push({ id: nextSyncId(s, 'box_moults'), box_no: boxNo, moulted_on: mDate });
           }
         });
       }
@@ -556,6 +748,8 @@
       if (!Array.isArray(s.dead_logs)) s.dead_logs = [];
       if (!s.seq.dead_logs) s.seq.dead_logs = s.dead_logs.length + 1;
       var savedBox = s.boxes[boxNo];
+      var addedDeadLog = null;
+      var removedDeadIds = [];
       if (status === 'dead') {
         var boxWs = (s.box_weights || []).filter(function (w) { return w.box_no === boxNo; })
           .sort(function (a, b) { return String(a.weighed_on).localeCompare(String(b.weighed_on)); });
@@ -564,8 +758,8 @@
           return dl.box_no === boxNo && dl.dead_date === savedBox.end_date && (dl.batch_no || '') === (savedBox.batch_no || '') && !dl.cleared;
         });
         if (!alreadyLogged) {
-          s.dead_logs.push({
-            id: s.seq.dead_logs++,
+          addedDeadLog = {
+            id: nextSyncId(s, 'dead_logs'),
             box_no: boxNo,
             batch_no: savedBox.batch_no || null,
             species: savedBox.species || DEFAULT_SPECIES[0],
@@ -576,16 +770,25 @@
             notes: savedBox.notes || '',
             cleared: false,
             created_at: new Date().toISOString()
-          });
+          };
+          s.dead_logs.push(addedDeadLog);
         }
       } else if (existing && existing.status === 'dead') {
         // Box revived from dead -> remove un-cleared log for that dead status
         s.dead_logs = s.dead_logs.filter(function (dl) {
-          return !(dl.box_no === boxNo && dl.dead_date === existing.end_date && !dl.cleared);
+          if (dl.box_no === boxNo && dl.dead_date === existing.end_date && !dl.cleared) {
+            removedDeadIds.push(dl.id);
+            return false;
+          }
+          return true;
         });
       }
 
       persistStore();
+      var packedSave = packBoxEntity(s, boxNo);
+      if (packedSave) queueSyncOp('box', boxNo, false, packedSave);
+      if (addedDeadLog) queueSyncOp('dead_log', addedDeadLog.id, false, addedDeadLog);
+      removedDeadIds.forEach(function (did) { queueSyncOp('dead_log', did, true, { id: did }); });
       return assembleBox(s.boxes[boxNo]);
     },
 
@@ -596,6 +799,7 @@
       var b = s.boxes[boxNo];
       if (!Array.isArray(s.dead_logs)) s.dead_logs = [];
       if (!s.seq.dead_logs) s.seq.dead_logs = s.dead_logs.length + 1;
+      var changedDeadLog = null;
       if (b && b.status === 'dead') {
         var boxWs = (s.box_weights || []).filter(function (w) { return w.box_no === boxNo; })
           .sort(function (a, b2) { return String(a.weighed_on).localeCompare(String(b2.weighed_on)); });
@@ -605,9 +809,10 @@
         });
         if (matched) {
           matched.cleared = true;
+          changedDeadLog = matched;
         } else {
-          s.dead_logs.push({
-            id: s.seq.dead_logs++,
+          changedDeadLog = {
+            id: nextSyncId(s, 'dead_logs'),
             box_no: boxNo,
             batch_no: b.batch_no || null,
             species: b.species || DEFAULT_SPECIES[0],
@@ -618,7 +823,8 @@
             notes: b.notes || '',
             cleared: true,
             created_at: new Date().toISOString()
-          });
+          };
+          s.dead_logs.push(changedDeadLog);
         }
       }
       if (b && b.batch_no) {
@@ -629,6 +835,8 @@
       s.box_moults = s.box_moults.filter(function (m) { return m.box_no !== boxNo; });
       s.box_moves = s.box_moves.filter(function (mv) { return mv.box_no !== boxNo; });
       persistStore();
+      queueSyncOp('box', boxNo, true, { box_no: boxNo });
+      if (changedDeadLog) queueSyncOp('dead_log', changedDeadLog.id, false, changedDeadLog);
       return { success: true };
     },
 
@@ -681,20 +889,28 @@
       s.box_moults.forEach(function (m) { if (m.box_no === from) m.box_no = to; });
       s.box_moves.forEach(function (mv) { if (mv.box_no === from) mv.box_no = to; });
       s.box_moves.push({
-        id: s.seq.box_moves++,
+        id: nextSyncId(s, 'box_moves'),
         box_no: to,
         from_box: from,
         to_box: to,
         moved_on: new Date().toISOString().slice(0, 10)
       });
 
+      var updatedCrabs = [];
       if (src.batch_no) {
         s.inventory_crabs.forEach(function (c) {
-          if (c.batch_no === src.batch_no && c.status === 'moved') c.moved_to_box = to;
+          if (c.batch_no === src.batch_no && c.status === 'moved') {
+            c.moved_to_box = to;
+            updatedCrabs.push(c);
+          }
         });
       }
 
       persistStore();
+      queueSyncOp('box', from, true, { box_no: from });
+      var packedDest = packBoxEntity(s, to);
+      if (packedDest) queueSyncOp('box', to, false, packedDest);
+      updatedCrabs.forEach(function (c) { queueSyncOp('crab', c.id, false, c); });
       return assembleBox(s.boxes[to]);
     },
 
@@ -729,7 +945,7 @@
         return assembleBox(b);
       });
 
-      var harvestId = s.seq.harvests++;
+      var harvestId = nextSyncId(s, 'harvests');
       var harvest = {
         id: harvestId,
         harvest_date: data.harvest_date,
@@ -750,7 +966,7 @@
         var ws = b.weights || [];
         var finalW = ws.length ? ws[ws.length - 1].weight_g : b.initial_weight_g;
         s.harvest_items.push({
-          id: s.seq.harvest_items++,
+          id: nextSyncId(s, 'harvest_items'),
           harvest_id: harvestId,
           box_no: b.box_no,
           batch_no: b.batch_no || null,
@@ -772,6 +988,9 @@
       });
 
       persistStore();
+      var packedHarv = packHarvestEntity(s, harvestId);
+      if (packedHarv) queueSyncOp('harvest', harvestId, false, packedHarv);
+      boxesToHarvest.forEach(function (b) { queueSyncOp('box', b.box_no, true, { box_no: b.box_no }); });
       return assembleHarvest(harvest);
     },
 
@@ -803,6 +1022,8 @@
       if (patch.notes !== undefined) h.notes = String(patch.notes || '').trim();
 
       persistStore();
+      var packedUpdH = packHarvestEntity(s, hid);
+      if (packedUpdH) queueSyncOp('harvest', hid, false, packedUpdH);
       return assembleHarvest(h);
     },
 
@@ -816,6 +1037,7 @@
       s.harvest_items = s.harvest_items.filter(function (i) { return i.harvest_id !== hid; });
       s.harvest_files = s.harvest_files.filter(function (f) { return f.harvest_id !== hid; });
       persistStore();
+      queueSyncOp('harvest', hid, true, { id: hid });
       return { success: true };
     },
 
@@ -966,6 +1188,93 @@
       store = payload;
       persistStore();
       return true;
+    },
+
+    onSyncMutation: function (fn) {
+      if (typeof fn === 'function') syncMutationListeners.push(fn);
+    },
+
+    getSyncOutbox: function () {
+      return loadOutbox();
+    },
+
+    ackSyncOutbox: function (ackOpIds) {
+      if (!Array.isArray(ackOpIds) || !ackOpIds.length) return;
+      var ackSet = {};
+      ackOpIds.forEach(function (id) { ackSet[id] = true; });
+      var next = loadOutbox().filter(function (op) { return !ackSet[op.opId]; });
+      saveOutbox(next);
+    },
+
+    exportSyncSeedOps: async function () {
+      await initPromise;
+      var s = loadStoreSync();
+      var ops = [];
+      var now = new Date().toISOString();
+      var p = getSyncNodePrefix();
+      var n = 1;
+      ops.push({ opId: p + '-seed-' + (n++), entity: 'settings', recId: '1', deleted: false, data: s.settings || {}, updatedAt: now });
+      (s.species || []).forEach(function (sp) {
+        ops.push({ opId: p + '-seed-' + (n++), entity: 'species', recId: String(sp.id), deleted: false, data: sp, updatedAt: now });
+      });
+      (s.deliveries || []).forEach(function (d) {
+        ops.push({ opId: p + '-seed-' + (n++), entity: 'delivery', recId: String(d.id), deleted: false, data: d, updatedAt: d.created_at || now });
+      });
+      (s.inventory_crabs || []).forEach(function (c) {
+        ops.push({ opId: p + '-seed-' + (n++), entity: 'crab', recId: String(c.id), deleted: false, data: c, updatedAt: now });
+      });
+      Object.keys(s.boxes || {}).forEach(function (k) {
+        var boxNo = parseInt(k, 10);
+        var packed = packBoxEntity(s, boxNo);
+        if (packed) ops.push({ opId: p + '-seed-' + (n++), entity: 'box', recId: String(boxNo), deleted: false, data: packed, updatedAt: (packed.box && packed.box.updated_at) || now });
+      });
+      (s.dead_logs || []).forEach(function (dl) {
+        ops.push({ opId: p + '-seed-' + (n++), entity: 'dead_log', recId: String(dl.id), deleted: false, data: dl, updatedAt: dl.created_at || now });
+      });
+      (s.harvests || []).forEach(function (h) {
+        var packedH = packHarvestEntity(s, h.id);
+        if (packedH) ops.push({ opId: p + '-seed-' + (n++), entity: 'harvest', recId: String(h.id), deleted: false, data: packedH, updatedAt: h.created_at || now });
+      });
+      return ops;
+    },
+
+    applySyncSnapshot: async function (records) {
+      await initPromise;
+      var s = loadStoreSync();
+      s.deliveries = [];
+      s.inventory_crabs = [];
+      s.boxes = {};
+      s.box_weights = [];
+      s.box_moults = [];
+      s.box_moves = [];
+      s.dead_logs = [];
+      s.harvests = [];
+      s.harvest_items = [];
+      s.harvest_files = [];
+      var hasSpecies = (records || []).some(function (r) { return r.entity === 'species' && !r.deleted; });
+      if (hasSpecies) s.species = [];
+      (records || []).forEach(function (r) {
+        applyEntityToStore(s, r.entity, r.recId, r.deleted, r.data);
+      });
+      rebuildBatchNumbersMap(s);
+      persistStore();
+      return (records || []).length;
+    },
+
+    applySyncChanges: async function (changes, ownDeviceId) {
+      await initPromise;
+      var s = loadStoreSync();
+      var applied = 0;
+      (changes || []).forEach(function (ch) {
+        if (ownDeviceId && ch.deviceId === ownDeviceId) return;
+        applyEntityToStore(s, ch.entity, ch.recId, ch.deleted, ch.data);
+        applied++;
+      });
+      if (applied > 0) {
+        rebuildBatchNumbersMap(s);
+        persistStore();
+      }
+      return applied;
     }
   };
 
