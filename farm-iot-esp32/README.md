@@ -12,10 +12,9 @@
 **Pull-up Resistor**: Place a **`4.7 kΩ`** resistor (or **`2 × 10 kΩ` twisted in parallel = `5 kΩ`**) between `GPIO 4` and `3V3`.  
 *(For quick 1m table testing without a resistor yet, `USE_INTERNAL_PULLUP` is `true` in both sketches.)*
 
-### Optional: Hall Water Flow Sensor (`YF-S201` / `YF-B5` / `YF-DN25`)
-- **Red**: `VIN` (`5V`)
-- **Black**: `GND`
-- **Yellow (Pulse)**: Through voltage divider (`10 kΩ` from Sensor Yellow -> `GPIO 27`, and `20 kΩ` from `GPIO 27` -> `GND`) so `5V` pulses drop safely to `3.3V`.
+### Hall Water Flow Sensor (`ZJS201` / `YF-S201` / `YF-B5`)
+- **Running at `3V3` (`FLOW_USE_PULLUP true`)**: **Red** → `3V3`, **Black** → `GND`, **Yellow** → single `10 kΩ` resistor → **`D22` (`GPIO 22`)**.
+- **Running at `5V` (`FLOW_USE_PULLUP false`)**: **Red** → `VIN` (`5V`), **Black** → `GND`, **Yellow** → voltage divider (`10 kΩ` from Sensor Yellow -> `GPIO 22`, and `20 kΩ` from `GPIO 22` -> `GND`).
 
 ---
 

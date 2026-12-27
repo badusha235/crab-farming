@@ -24,18 +24,20 @@
 
 // ===================== DEVICE CREDENTIALS =====================
 // Match these with https://iot.bmaker.in/admin (or your local test server IP)
-const char* IOT_ID          = "IOT-1001";
-const char* DEVICE_SECRET   = "PASTE_DEVICE_SECRET_FROM_ADMIN_HERE";
+const char* IOT_ID          = "IOT-1002";
+const char* DEVICE_SECRET   = "crab_iot_bc4563339c50617a76d39585";
 const char* SERVER_BASE_URL = "https://iot.bmaker.in";
-const char* SENSOR_LABEL    = "Tank 1";
+const char* SENSOR_LABEL    = "Water Temprature";
 
 // ===================== HARDWARE OPTIONS =======================
+#define ENABLE_TEMP_SENSOR    true   // DS18B20 Temperature probe on GPIO 4
 #define TEMP_PIN              4      // DS18B20 Data -> GPIO 4
 #define USE_INTERNAL_PULLUP   true   // Set false once physical 4.7k/10k pull-up resistor is fitted
 
-#define ENABLE_FLOW_SENSOR    false  // Set true once YF-S201/YF-B5/YF-DN25 is wired with 10k/20k divider
-#define FLOW_PIN              27     // Hall sensor pulse -> GPIO 27 (via 5V->3.3V divider)
-#define FLOW_CALIBRATION      7.5    // YF-S201 ~7.5 (L/min factor; adjust per datasheet)
+#define ENABLE_FLOW_SENSOR    true   // ZJS201 / YF-S201 Hall flow sensor on D22 (GPIO 22)
+#define FLOW_PIN              22     // Hall sensor pulse -> D22 (via 10k series resistor on 3V3, or 10k/20k divider on 5V)
+#define FLOW_USE_PULLUP       true   // true when powered at 3V3; set false if using 5V + 10k/20k divider to GND
+#define FLOW_CALIBRATION      7.5    // ZJS201 / YF-S201 = 7.5 (450 pulses/L; adjust if calibrated)
 
 #define ENABLE_RELAYS         false  // Set true once 4-ch opto-relay module is wired
 #define RELAY_FLOW_PIN        16
@@ -82,7 +84,11 @@ void syncRelays() {
 }
 
 float readWaterTempC() {
-  if (USE_INTERNAL_PULLUP) pinMode(TEMP_PIN, INPUT_PULLUP);
+  if (!ENABLE_TEMP_SENSOR) return NAN;
+  if (tempSensors.getDeviceCount() == 0) {
+    if (USE_INTERNAL_PULLUP) pinMode(TEMP_PIN, INPUT_PULLUP);
+    tempSensors.begin();
+  }
   tempSensors.requestTemperatures();
   float t = tempSensors.getTempCByIndex(0);
   if (t == DEVICE_DISCONNECTED_C || t < -50.0 || t > 85.0) {
@@ -91,14 +97,16 @@ float readWaterTempC() {
   return round(t * 100.0) / 100.0;
 }
 
-float readFlowLph(unsigned long elapsedMs) {
-  if (!ENABLE_FLOW_SENSOR || elapsedMs == 0) return NAN;
+float readFlowLph(unsigned long elapsedMs, unsigned long& outPulses) {
+  outPulses = 0;
+  if (!ENABLE_FLOW_SENSOR) return NAN;
   noInterrupts();
-  unsigned long pulses = flowPulses;
+  outPulses = flowPulses;
   flowPulses = 0;
   interrupts();
+  if (elapsedMs == 0) return 0.0;
   float secs = elapsedMs / 1000.0;
-  float lpm = (pulses / secs) / FLOW_CALIBRATION;
+  float lpm = (outPulses / secs) / FLOW_CALIBRATION;
   return round(lpm * 60.0);
 }
 
@@ -170,13 +178,17 @@ void postTelemetry(unsigned long elapsedMs) {
   if (WiFi.status() != WL_CONNECTED) return;
 
   float tempC = readWaterTempC();
-  float flowLph = readFlowLph(elapsedMs);
+  unsigned long pulses = 0;
+  float flowLph = readFlowLph(elapsedMs, pulses);
 
   WiFiClient plainClient;
   WiFiClientSecure secClient;
   HTTPClient http;
   String url = String(SERVER_BASE_URL) + "/api/device/telemetry";
-  if (!beginIoTHttp(http, plainClient, secClient, url)) return;
+  if (!beginIoTHttp(http, plainClient, secClient, url)) {
+    Serial.printf("[HTTP] Invalid URL: %s\n", url.c_str());
+    return;
+  }
   http.setTimeout(5000);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-IOT-ID", IOT_ID);
@@ -202,7 +214,13 @@ void postTelemetry(unsigned long elapsedMs) {
   String body;
   serializeJson(doc, body);
   int code = http.POST(body);
-  Serial.printf("[Telemetry] HTTP %d | Temp: %.2f C\n", code, tempC);
+  Serial.printf("[Telemetry] HTTP %d | Temp: %.2f C | Flow: %.1f L/h (%lu pulses)\n",
+                code, tempC, isnan(flowLph) ? 0.0 : flowLph, pulses);
+  if (code < 0) {
+    Serial.printf("[HTTP Error] %s -> %s\n", url.c_str(), http.errorToString(code).c_str());
+  } else if (isnan(tempC) && ENABLE_TEMP_SENSOR) {
+    Serial.printf("[Temp Debug] DS18B20 found on GPIO %d: %d\n", TEMP_PIN, tempSensors.getDeviceCount());
+  }
 
   if (code == 200) {
     String resp = http.getString();
@@ -242,12 +260,17 @@ void setup() {
   Serial.println("\n=== Crab Farm IoT Controller Starting ===");
 
   pinMode(WIFI_RESET_BTN_PIN, INPUT_PULLUP);
-  if (USE_INTERNAL_PULLUP) pinMode(TEMP_PIN, INPUT_PULLUP);
-  tempSensors.begin();
+  if (ENABLE_TEMP_SENSOR) {
+    if (USE_INTERNAL_PULLUP) pinMode(TEMP_PIN, INPUT_PULLUP);
+    tempSensors.begin();
+    Serial.printf("DS18B20 sensors found on GPIO %d: %d\n", TEMP_PIN, tempSensors.getDeviceCount());
+  }
 
   if (ENABLE_FLOW_SENSOR) {
-    pinMode(FLOW_PIN, INPUT);
-    attachInterrupt(digitalPinToInterrupt(FLOW_PIN), onFlowPulse, RISING);
+    pinMode(FLOW_PIN, FLOW_USE_PULLUP ? INPUT_PULLUP : INPUT);
+    attachInterrupt(digitalPinToInterrupt(FLOW_PIN), onFlowPulse, FALLING);
+    Serial.printf("Flow sensor (ZJS201) enabled on GPIO %d (pullup=%s, cal=%.1f)\n",
+                  FLOW_PIN, FLOW_USE_PULLUP ? "ON" : "OFF", (double)FLOW_CALIBRATION);
   }
   if (ENABLE_RELAYS) {
     pinMode(RELAY_FLOW_PIN, OUTPUT);
