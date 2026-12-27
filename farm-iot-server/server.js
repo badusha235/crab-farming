@@ -176,8 +176,44 @@ function safeEq(a, b) {
   return crypto.timingSafeEqual(ba, bb);
 }
 
+const SESSION_COOKIE = 'farm_iot_session';
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const sessions = new Map();
+
+function parseCookies(req) {
+  const out = {};
+  const raw = (req && req.headers && req.headers.cookie) || '';
+  raw.split(';').forEach(part => {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      try { out[k] = decodeURIComponent(v); } catch (e) { out[k] = v; }
+    }
+  });
+  return out;
+}
+
+function getValidSessionToken(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return null;
+  const exp = sessions.get(token);
+  if (!exp || Date.now() > exp) {
+    sessions.delete(token);
+    return null;
+  }
+  return token;
+}
+
+function createSession() {
+  const token = crypto.randomBytes(32).toString('hex');
+  sessions.set(token, Date.now() + SESSION_TTL_MS);
+  return token;
+}
+
 function isAdminAuth(req) {
-  const auth = String(req.headers.authorization || '');
+  if (getValidSessionToken(req)) return true;
+  const auth = String((req && req.headers && req.headers.authorization) || '');
   if (!auth.startsWith('Basic ')) return false;
   try {
     const decoded = Buffer.from(auth.slice(6), 'base64').toString('utf8');
@@ -196,6 +232,101 @@ function requestBasicAuth(res) {
   });
   res.end('Authentication required');
 }
+
+const LOGIN_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign In · Crab Farm IoT Hub</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      padding: 20px; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: linear-gradient(135deg, #0f172a 0%, #0b3a75 55%, #0284c7 100%);
+      color: #0f172a;
+    }
+    .card {
+      width: 100%; max-width: 390px; background: #fff; border-radius: 18px; padding: 32px 28px;
+      box-shadow: 0 24px 64px rgba(2,6,23,.4);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+    .brand-icon {
+      width: 44px; height: 44px; border-radius: 12px;
+      background: linear-gradient(135deg, #0284c7, #0b3a75);
+      display: flex; align-items: center; justify-content: center; font-size: 22px;
+    }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
+    .brand p { margin: 2px 0 0; font-size: 12.5px; color: #64748b; }
+    label { display: block; font-size: 12px; font-weight: 700; margin: 14px 0 5px; color: #334155; }
+    input {
+      width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 10px;
+      font-size: 14px; outline: none; transition: border-color .15s, box-shadow .15s;
+    }
+    input:focus { border-color: #0284c7; box-shadow: 0 0 0 3px rgba(2,132,199,.15); }
+    button {
+      width: 100%; margin-top: 20px; background: #0284c7; color: #fff; border: 0;
+      padding: 12px; border-radius: 10px; font-size: 14px; font-weight: 700; cursor: pointer;
+    }
+    button:hover { background: #0369a1; }
+    .err {
+      margin-top: 14px; padding: 9px 12px; border-radius: 9px;
+      background: #fee2e2; color: #991b1b; font-size: 12.5px; font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <form class="card" onsubmit="doLogin(event)">
+    <div class="brand">
+      <div class="brand-icon">🦀</div>
+      <div>
+        <h1>Crab Farm IoT Hub</h1>
+        <p>Sign in to manage client ESP32 controllers</p>
+      </div>
+    </div>
+    <label for="u">Username</label>
+    <input id="u" type="text" placeholder="farmer" autocomplete="username" required autofocus>
+    <label for="p">Password</label>
+    <input id="p" type="password" placeholder="Enter password" autocomplete="current-password" required>
+    <button type="submit" id="btn">Sign In</button>
+    <div class="err" id="err" hidden></div>
+  </form>
+  <script>
+    async function doLogin(e) {
+      e.preventDefault();
+      var btn = document.getElementById('btn');
+      var err = document.getElementById('err');
+      err.hidden = true;
+      btn.disabled = true;
+      btn.textContent = 'Signing in...';
+      try {
+        var res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('u').value.trim(),
+            password: document.getElementById('p').value
+          })
+        });
+        if (res.ok) {
+          location.href = '/';
+          return;
+        }
+        var data = await res.json().catch(function() { return {}; });
+        err.textContent = data.error || 'Invalid username or password';
+        err.hidden = false;
+      } catch (ex) {
+        err.textContent = 'Network error. Please try again.';
+        err.hidden = false;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Sign In';
+      }
+    }
+  </script>
+</body>
+</html>`;
 
 function fetchJson(targetUrl, timeoutMs, extraHeaders) {
   return new Promise((resolve, reject) => {
@@ -517,7 +648,10 @@ const ADMIN_HTML = `<!doctype html>
       </h1>
       <p>Select a licensed farm from <strong>license.bmaker.in</strong> to view &amp; add its ESP32 controllers.</p>
     </div>
-    <button class="sec" onclick="loadAll()">Refresh</button>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="sec" onclick="loadAll()">Refresh</button>
+      <button class="ghost-w" onclick="logoutAdmin()">Sign Out</button>
+    </div>
   </div>
 
   <div id="warn-box" class="warn-banner" hidden></div>
@@ -532,7 +666,10 @@ const ADMIN_HTML = `<!doctype html>
     </div>
 
     <div class="toolbar">
-      <input id="q-search" type="text" placeholder="Search client name or CRAB-... device ID..." oninput="renderClientList()" style="max-width:360px">
+      <div style="display:flex;gap:6px;align-items:center;flex:1;max-width:400px">
+        <input id="q-search" name="iot_filter_q" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" readonly onfocus="this.removeAttribute('readonly')" placeholder="Search client name or CRAB-... device ID..." oninput="renderClientList()" style="flex:1">
+        <button type="button" class="sec sm" onclick="clearSearch()" title="Clear search">Clear</button>
+      </div>
       <select id="q-filter" onchange="renderClientList()" style="max-width:210px">
         <option value="all">All License Clients</option>
         <option value="has-iot">With IoT Controllers</option>
@@ -619,8 +756,8 @@ const ADMIN_HTML = `<!doctype html>
     <h3 style="margin:0 0 8px">Connect license.bmaker.in</h3>
     <p style="margin:0 0 12px;font-size:12.5px;color:#64748b">Enter your admin login for <strong>license.bmaker.in</strong> so live clients load here automatically.</p>
     <div style="display:flex;flex-direction:column;gap:10px">
-      <div><label class="lbl">License Admin Username</label><input id="la-user" type="text" placeholder="admin" value="admin"></div>
-      <div><label class="lbl">License Admin Password</label><input id="la-pass" type="password" placeholder="Enter password"></div>
+      <div><label class="lbl">License Admin Username</label><input id="la-user" type="text" autocomplete="off" placeholder="farmer"></div>
+      <div><label class="lbl">License Admin Password</label><div id="la-pass-slot"></div></div>
       <div id="la-err" style="color:#b91c1c;font-size:12px;font-weight:600" hidden></div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
         <button class="sec" onclick="closeLicAuth()">Cancel</button>
@@ -912,12 +1049,25 @@ async function delDev(id){
 }
 function openLicAuth(){
   document.getElementById('la-err').hidden = true;
+  document.getElementById('la-pass-slot').innerHTML = '<input id="la-pass" type="password" autocomplete="new-password" placeholder="Enter password">';
   document.getElementById('lic-auth-modal').hidden = false;
 }
-function closeLicAuth(){ document.getElementById('lic-auth-modal').hidden = true; }
+function closeLicAuth(){
+  document.getElementById('la-pass-slot').innerHTML = '';
+  document.getElementById('lic-auth-modal').hidden = true;
+}
+function clearSearch(){
+  var qEl = document.getElementById('q-search');
+  if(qEl){ qEl.value = ''; renderClientList(); }
+}
+async function logoutAdmin(){
+  try { await fetch('/api/logout', { method: 'POST' }); } catch (e) {}
+  location.href = '/login';
+}
 async function saveLicAuth(){
   var u = document.getElementById('la-user').value.trim();
-  var p = document.getElementById('la-pass').value;
+  var pEl = document.getElementById('la-pass');
+  var p = pEl ? pEl.value : '';
   var err = document.getElementById('la-err');
   var btn = document.getElementById('la-btn');
   err.hidden = true;
@@ -939,6 +1089,11 @@ async function saveLicAuth(){
     btn.disabled = false; btn.textContent = 'Verify & Sync Clients';
   }
 }
+document.getElementById('q-search').value = '';
+setTimeout(function(){
+  var el = document.getElementById('q-search');
+  if(el && el.matches && !el.matches(':focus') && el.value){ el.value = ''; renderClientList(); }
+}, 150);
 loadAll();
 </script>
 </body>
@@ -1149,13 +1304,55 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // ---------- ADMIN PORTAL ENDPOINTS (BASIC AUTH) ----------
-  if (urlPath === '/admin' || urlPath.startsWith('/api/admin/')) {
-    if (!isAdminAuth(req)) return requestBasicAuth(res);
+  // ---------- ADMIN LOGIN / SESSION ROUTES ----------
+  if (req.method === 'GET' && urlPath === '/login') {
+    if (isAdminAuth(req)) {
+      res.writeHead(302, { Location: '/' });
+      return res.end();
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(LOGIN_HTML);
+  }
+  if (req.method === 'POST' && urlPath === '/api/login') {
+    try {
+      const creds = await readJsonBody(req);
+      if (safeEq(String(creds.username || '').trim(), ADMIN_USER) && safeEq(creds.password || '', ADMIN_PASS)) {
+        const token = createSession();
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Set-Cookie': SESSION_COOKIE + '=' + encodeURIComponent(token) + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + Math.floor(SESSION_TTL_MS / 1000)
+        });
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      return sendJson(res, 401, { error: 'Invalid username or password' });
+    } catch (e) {
+      return sendJson(res, 400, { error: 'Invalid request' });
+    }
+  }
+  if (req.method === 'POST' && urlPath === '/api/logout') {
+    const token = getValidSessionToken(req);
+    if (token) sessions.delete(token);
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Set-Cookie': SESSION_COOKIE + '=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'
+    });
+    return res.end(JSON.stringify({ ok: true }));
+  }
 
-    if (req.method === 'GET' && urlPath === '/admin') {
+  // ---------- ADMIN PORTAL ENDPOINTS (SESSION OR BASIC AUTH) ----------
+  const isAdminPage = (urlPath === '/' || urlPath === '/index.html' || urlPath === '/admin');
+  if (isAdminPage || urlPath.startsWith('/api/admin/')) {
+    if (!isAdminAuth(req)) {
+      if (isAdminPage && !(req.headers.authorization || '').startsWith('Basic ')) {
+        res.writeHead(302, { Location: '/login' });
+        return res.end();
+      }
+      return requestBasicAuth(res);
+    }
+
+    if ((req.method === 'GET' || req.method === 'HEAD') && isAdminPage) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(ADMIN_HTML);
+      return res.end(req.method === 'HEAD' ? undefined : ADMIN_HTML);
     }
 
     if (req.method === 'POST' && urlPath === '/api/admin/license-auth') {
