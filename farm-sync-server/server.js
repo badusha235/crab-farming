@@ -14,7 +14,7 @@ const LICENSE_ADMIN_USER = process.env.LICENSE_ADMIN_USER || ADMIN_USER;
 const LICENSE_ADMIN_PASS = process.env.LICENSE_ADMIN_PASS || ADMIN_PASS;
 const LOCAL_CLIENTS_FILE = path.join(__dirname, '..', 'farm-license-tool', 'clients.json');
 
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.SYNC_DATA_DIR ? path.resolve(process.env.SYNC_DATA_DIR) : path.join(__dirname, 'data');
 const FARMS_DB_DIR = path.join(DATA_DIR, 'farms');
 const REGISTRY_FILE = path.join(DATA_DIR, 'farms.json');
 if (!fs.existsSync(FARMS_DB_DIR)) fs.mkdirSync(FARMS_DB_DIR, { recursive: true });
@@ -739,6 +739,28 @@ const ADMIN_HTML = `<!doctype html>
   </div>
 </div>
 
+<div class="modal-bg" id="edit-farm-modal" hidden>
+  <div class="modal-box">
+    <h3 style="margin:0 0 12px" id="ef-title">Edit Farm Group</h3>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div><label class="lbl">Client Owner (license.bmaker.in)</label><select id="ef-client-sel"></select></div>
+      <div><label class="lbl">Farm / Sector Name</label><input id="ef-name" type="text" autocomplete="off"></div>
+      <div><label class="lbl">Max Phones (Seats)</label><input id="ef-max" type="number" min="1" max="50"></div>
+      <div>
+        <label class="lbl">Join PIN</label>
+        <div style="display:flex;gap:8px">
+          <input id="ef-pin" type="text" autocomplete="off" style="flex:1">
+          <button type="button" class="sec sm" onclick="regenFarmPin()">New PIN</button>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
+        <button class="sec" onclick="closeEditFarm()">Cancel</button>
+        <button onclick="saveEditFarm()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script>
 var allFarms = [];
 var allClients = [];
@@ -815,6 +837,7 @@ function renderFarms(){
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+
           (f.clientName?'<span style="font-size:12px;color:#475569;font-weight:600">Owner: '+esc(f.clientName)+'</span>':'')+
           '<span style="font-size:12px">Join PIN: <code>'+esc(f.joinPin)+'</code></span>'+
+          '<button class="sec sm" onclick="openEditFarm('+fidArg+')">Edit</button>'+
           '<button class="del sm" onclick="delFarm('+fidArg+')">Delete Group</button>'+
         '</div>'+
       '</div>'+
@@ -872,6 +895,42 @@ async function createFarm(){
 async function removePhone(farmId, deviceId){
   if(!confirm('Disconnect '+deviceId+' from '+farmId+'?')) return;
   await fetch('/api/admin/farms/'+encodeURIComponent(farmId)+'/devices/'+encodeURIComponent(deviceId),{method:'DELETE'});
+  await loadAll();
+}
+var editingFarmId = '';
+function openEditFarm(farmId){
+  var f = allFarms.find(function(x){return x.farmId===farmId;});
+  if(!f) return;
+  editingFarmId = farmId;
+  document.getElementById('ef-title').textContent = 'Edit '+farmId;
+  var sel = document.getElementById('ef-client-sel');
+  var opts = '<option value="">-- Optional / Any Licensed Client --</option>';
+  allClients.forEach(function(c){ opts += '<option value="'+esc(c.deviceId)+'">'+esc(c.client)+' ('+esc(c.deviceId)+')</option>'; });
+  sel.innerHTML = opts;
+  sel.value = f.assignedDeviceId || '';
+  document.getElementById('ef-name').value = f.name || '';
+  document.getElementById('ef-max').value = f.maxDevices || 4;
+  document.getElementById('ef-pin').value = f.joinPin || '';
+  document.getElementById('edit-farm-modal').hidden = false;
+}
+function closeEditFarm(){ document.getElementById('edit-farm-modal').hidden = true; }
+function regenFarmPin(){ document.getElementById('ef-pin').value = String(Math.floor(100000 + Math.random() * 900000)); }
+async function saveEditFarm(){
+  if(!editingFarmId) return;
+  var devId = document.getElementById('ef-client-sel').value;
+  var cli = allClients.find(function(c){return c.deviceId===devId;});
+  await fetch('/api/admin/farms/'+encodeURIComponent(editingFarmId),{
+    method:'PUT',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      name: document.getElementById('ef-name').value.trim(),
+      maxDevices: Math.max(1, Math.min(50, parseInt(document.getElementById('ef-max').value,10)||4)),
+      joinPin: document.getElementById('ef-pin').value.trim(),
+      clientName: cli ? cli.client : '',
+      assignedDeviceId: cli ? cli.deviceId : ''
+    })
+  });
+  closeEditFarm();
   await loadAll();
 }
 async function delFarm(farmId){
@@ -1244,6 +1303,25 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true });
     }
 
+    const editFarmMatch = urlPath.match(/^\/api\/admin\/farms\/([A-Za-z0-9_-]+)$/);
+    if (req.method === 'PUT' && editFarmMatch) {
+      try {
+        const fId = editFarmMatch[1].toUpperCase();
+        const farm = registry.farms[fId];
+        if (!farm) return sendJson(res, 404, { error: 'Farm not found' });
+        const body = await readJsonBody(req);
+        if (body.name !== undefined && String(body.name).trim()) farm.name = String(body.name).trim().slice(0, 60);
+        if (body.maxDevices !== undefined) farm.maxDevices = Math.max(1, Math.min(50, parseInt(body.maxDevices, 10) || farm.maxDevices || 4));
+        if (body.joinPin !== undefined && String(body.joinPin).trim()) farm.joinPin = String(body.joinPin).trim().slice(0, 12);
+        if (body.clientName !== undefined) farm.clientName = String(body.clientName || '').trim().slice(0, 60);
+        if (body.assignedDeviceId !== undefined) farm.assignedDeviceId = String(body.assignedDeviceId || '').trim().toUpperCase().slice(0, 24);
+        writeRegistrySync(registry);
+        return sendJson(res, 200, { ok: true, farm: sanitizeFarmForAdmin(farm) });
+      } catch (e) {
+        return sendJson(res, 400, { error: e.message });
+      }
+    }
+
     const delFarmMatch = urlPath.match(/^\/api\/admin\/farms\/([A-Za-z0-9_-]+)$/);
     if (req.method === 'DELETE' && delFarmMatch) {
       const fId = delFarmMatch[1].toUpperCase();
@@ -1253,7 +1331,8 @@ const server = http.createServer(async (req, res) => {
       const entry = openFarmDbs.get(fId);
       if (entry) {
         openFarmDbs.delete(fId);
-        try { await entry.queue; entry.db.close(); } catch (e) {}
+        try { await entry.queue; } catch (e) {}
+        await new Promise(resolve => { try { entry.db.close(() => resolve()); } catch (e) { resolve(); } });
       }
       const dbPath = path.join(FARMS_DB_DIR, fId + '.sqlite');
       ['', '-wal', '-shm'].forEach(sfx => {

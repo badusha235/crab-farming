@@ -12,6 +12,12 @@ const ADMIN_PASS = process.env.ADMIN_PASS || 'admin123';
 const CHAT_SERVER_BASE = String(process.env.CHAT_SERVER_BASE || 'http://127.0.0.1:4550').replace(/\/+$/, '');
 const CHAT_ADMIN_USER = process.env.CHAT_ADMIN_USER || ADMIN_USER;
 const CHAT_ADMIN_PASS = process.env.CHAT_ADMIN_PASS || ADMIN_PASS;
+const IOT_SERVER_BASE = String(process.env.IOT_SERVER_BASE || 'http://127.0.0.1:4560').replace(/\/+$/, '');
+const IOT_ADMIN_USER = process.env.IOT_ADMIN_USER || ADMIN_USER;
+const IOT_ADMIN_PASS = process.env.IOT_ADMIN_PASS || ADMIN_PASS;
+const SYNC_SERVER_BASE = String(process.env.SYNC_SERVER_BASE || 'http://127.0.0.1:4570').replace(/\/+$/, '');
+const SYNC_ADMIN_USER = process.env.SYNC_ADMIN_USER || ADMIN_USER;
+const SYNC_ADMIN_PASS = process.env.SYNC_ADMIN_PASS || ADMIN_PASS;
 const SESSION_COOKIE = 'farm_lic_session';
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const sessions = new Map();
@@ -490,12 +496,12 @@ const HTML = `<!doctype html>
     .field { margin-bottom: 14px; }
     .field:last-child { margin-bottom: 0; }
     label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 5px; color: #334155; }
-    input[type=text], input[type=number], input[type=date], input[type=datetime-local], select {
+    input[type=text], input[type=search], input[type=number], input[type=date], input[type=datetime-local], select {
       width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 10px;
       font-size: 13.5px; color: var(--text); background: #fff; outline: none;
       transition: border-color .15s, box-shadow .15s; font-family: inherit;
     }
-    input[type=text]:focus, input[type=number]:focus, input[type=date]:focus, input[type=datetime-local]:focus, select:focus {
+    input[type=text]:focus, input[type=search]:focus, input[type=number]:focus, input[type=date]:focus, input[type=datetime-local]:focus, select:focus {
       border-color: var(--primary); box-shadow: 0 0 0 3px rgba(2,132,199,.15);
     }
     .dt-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; align-items: end; }
@@ -557,8 +563,19 @@ const HTML = `<!doctype html>
 
     /* Tables & toolbar */
     .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .toolbar input[type=text] { width: 240px; padding: 8px 12px; font-size: 13px; }
+    .toolbar input[type=text], .toolbar input[type=search] { width: 240px; padding: 8px 12px; font-size: 13px; }
     .toolbar select { width: auto; min-width: 130px; padding: 8px 10px; font-size: 13px; }
+    #iot-clients-view, #iot-detail-view { display: flex; flex-direction: column; gap: 20px; }
+    .iot-add-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; align-items: end; margin-bottom: 12px; }
+    .sync-add-grid { display: grid; grid-template-columns: 2fr 2fr 1fr; gap: 10px; align-items: end; }
+    .mod-checks { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .mod-chk {
+      display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px;
+      border: 1px solid var(--border); border-radius: 999px; font-size: 12px;
+      font-weight: 600; cursor: pointer; background: var(--surface-alt); margin: 0;
+    }
+    .mod-chk input { margin: 0; width: auto; }
+    [hidden] { display: none !important; }
     .table-wrap { width: 100%; overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 580px; }
     th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -582,8 +599,8 @@ const HTML = `<!doctype html>
     .pill.ok { background: var(--ok-bg); color: var(--ok-text); }
     .pill.blk { background: var(--danger-bg); color: var(--danger-text); }
     .pill.info { background: #e0f2fe; color: #0369a1; }
-    .pill.warn { background: var(--warn-bg); color: var(--warn-text); }
-    .pill.muted { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
+    .pill.warn, .pill.exp { background: var(--warn-bg); color: var(--warn-text); }
+    .pill.muted, .pill.off { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
     .ver-meta { font-size: 11px; color: var(--muted); margin-top: 3px; }
 
     /* Version preview card */
@@ -681,8 +698,8 @@ const HTML = `<!doctype html>
       .menu-btn { display: inline-flex; }
       .topbar { padding: 14px 16px; }
       .content { padding: 16px 16px 32px; }
-      .toolbar input[type=text] { width: 100%; }
-      .field-row, .dt-grid { grid-template-columns: 1fr; }
+      .toolbar input[type=text], .toolbar input[type=search] { width: 100%; }
+      .field-row, .dt-grid, .iot-add-grid, .sync-add-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -711,6 +728,12 @@ const HTML = `<!doctype html>
         </button>
         <button class="nav-btn" data-view="chat" onclick="switchView('chat')">
           <span class="ico">💬</span><span>Chat Control</span>
+        </button>
+        <button class="nav-btn" data-view="iot" onclick="switchView('iot')">
+          <span class="ico">🔌</span><span>IoT Controllers</span>
+        </button>
+        <button class="nav-btn" data-view="sync" onclick="switchView('sync')">
+          <span class="ico">☁️</span><span>Cloud Team Sync</span>
         </button>
       </nav>
 
@@ -985,6 +1008,92 @@ const HTML = `<!doctype html>
             </div>
           </div>
         </section>
+
+        <!-- IoT Controllers View -->
+        <section class="view" id="view-iot">
+          <div id="iot-clients-view">
+            <div class="kpi-grid">
+              <div class="kpi"><div class="kpi-top"><span class="kpi-label">Licensed Clients</span><span class="kpi-ico">👥</span></div><div class="kpi-val" id="iot-k-clients">0</div><div class="kpi-sub">Registered farms</div></div>
+              <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Controllers</span><span class="kpi-ico">🔌</span></div><div class="kpi-val" id="iot-k-devs">0</div><div class="kpi-sub">ESP32 units</div></div>
+              <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Online Now</span><span class="kpi-ico">🟢</span></div><div class="kpi-val" id="iot-k-on">0</div><div class="kpi-sub">Reporting telemetry</div></div>
+              <div class="kpi"><div class="kpi-top"><span class="kpi-label">Unassigned</span><span class="kpi-ico">📦</span></div><div class="kpi-val" id="iot-k-un">0</div><div class="kpi-sub">Office stock</div></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <div><h2>IoT Controllers by Client</h2><p>Click a licensed client to view or add their ESP32 controllers.</p></div>
+                <div class="toolbar">
+                  <input id="iot-q-search" type="search" autocomplete="off" placeholder="Search client or CRAB-..." oninput="renderIotClients()">
+                </div>
+              </div>
+              <div id="iot-clients-wrap" class="table-wrap"><div class="empty-state">Loading IoT controllers...</div></div>
+            </div>
+            <div class="card" id="iot-unassigned-card" hidden>
+              <div class="card-head"><div><h2>Unassigned / Office Stock</h2><p>Assign an existing controller to a licensed client or delete it.</p></div></div>
+              <div id="iot-unassigned-wrap" class="table-wrap"></div>
+            </div>
+          </div>
+
+          <div id="iot-detail-view" hidden>
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                    <button type="button" class="btn ghost sm" onclick="closeIotClient()">← Back to Clients</button>
+                    <h2 id="iot-d-title" style="margin:0">Client</h2>
+                  </div>
+                  <p id="iot-d-sub" style="margin-top:4px"></p>
+                </div>
+              </div>
+              <div class="iot-add-grid">
+                <div class="field" style="margin:0"><label for="iot-new-name">Box / Tank / Pipe Label</label><input id="iot-new-name" type="text" autocomplete="off" placeholder="e.g. Tank 1 / Main Pipe"></div>
+                <button type="button" class="btn" onclick="createIotController()">+ Add IoT Controller</button>
+              </div>
+              <div id="iot-new-mods" class="mod-checks">
+                <span style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase">Purpose / Sensors:</span>
+                <label class="mod-chk"><input type="checkbox" value="temp" checked> 🌡️ Temp</label>
+                <label class="mod-chk"><input type="checkbox" value="flow"> 🌊 Flow</label>
+                <label class="mod-chk"><input type="checkbox" value="ph"> 🧪 pH</label>
+                <label class="mod-chk"><input type="checkbox" value="do"> 🫧 DO</label>
+                <label class="mod-chk"><input type="checkbox" value="salinity"> 🧂 Salinity</label>
+                <label class="mod-chk"><input type="checkbox" value="relays"> ⚡ Relays</label>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-head"><div><h2>Controllers</h2><p>Pairing PINs, secrets, online status, and live readings.</p></div></div>
+              <div id="iot-client-devs-wrap" class="table-wrap"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Cloud Team Sync View -->
+        <section class="view" id="view-sync">
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-top"><span class="kpi-label">Farm Groups</span><span class="kpi-ico">🌾</span></div><div class="kpi-val" id="sync-k-farms">0</div><div class="kpi-sub">Multi-phone teams</div></div>
+            <div class="kpi ok"><div class="kpi-top"><span class="kpi-label">Linked Phones</span><span class="kpi-ico">📱</span></div><div class="kpi-val" id="sync-k-phones">0</div><div class="kpi-sub">Active seats</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-label">Cloud DB Size</span><span class="kpi-ico">💾</span></div><div class="kpi-val" id="sync-k-size">0 KB</div><div class="kpi-sub">Per-farm SQLite</div></div>
+            <div class="kpi"><div class="kpi-top"><span class="kpi-label">Sync Hub</span><span class="kpi-ico">☁️</span></div><div class="kpi-val" id="sync-k-status" style="font-size:18px">Ready</div><div class="kpi-sub">sync.bmaker.in</div></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><div><h2>Create Farm Sync Group</h2><p>Creates an isolated SQLite sync workspace so multiple phones share one farm live.</p></div></div>
+            <div class="sync-add-grid">
+              <div class="field" style="margin:0"><label for="sync-new-client">Client Owner</label><select id="sync-new-client"></select></div>
+              <div class="field" style="margin:0"><label for="sync-new-name">Farm / Sector Name</label><input id="sync-new-name" type="text" autocomplete="off" placeholder="e.g. Kochi Sector A"></div>
+              <div class="field" style="margin:0"><label for="sync-new-max">Max Phones</label><input id="sync-new-max" type="number" min="1" max="50" value="4"></div>
+            </div>
+            <div class="btn-row" style="justify-content:flex-end;margin-top:10px">
+              <button type="button" class="btn" onclick="createSyncFarm()">+ Create Farm Group</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><h2>Active Farm Sync Groups</h2><p>Edit limits/PIN, disconnect phone seats, or delete groups and their SQLite files.</p></div>
+              <div class="toolbar"><input id="sync-q-search" type="search" autocomplete="off" placeholder="Search FARM-1001, name, or CRAB-..." oninput="renderSyncFarms()"></div>
+            </div>
+            <div id="sync-farms-wrap"><div class="empty-state">Loading farm sync groups...</div></div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -1167,6 +1276,55 @@ const HTML = `<!doctype html>
     </div>
   </div>
 
+  <div class="modal-bg" id="edit-iot-modal" hidden onclick="if(event.target===this)closeEditIotModal()">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div><h3 id="ei-title">Edit Controller</h3><p>Reassign client, update tank label, or change sensors.</p></div>
+        <button type="button" class="modal-close" onclick="closeEditIotModal()" aria-label="Close">✕</button>
+      </div>
+      <div class="field"><label for="ei-client">Assigned Client</label><select id="ei-client"></select></div>
+      <div class="field"><label for="ei-name">Box / Tank Label</label><input id="ei-name" type="text" autocomplete="off"></div>
+      <div class="field">
+        <label>Purpose / Sensors</label>
+        <div id="ei-mods" class="mod-checks">
+          <label class="mod-chk"><input type="checkbox" value="temp"> 🌡️ Temp</label>
+          <label class="mod-chk"><input type="checkbox" value="flow"> 🌊 Flow</label>
+          <label class="mod-chk"><input type="checkbox" value="ph"> 🧪 pH</label>
+          <label class="mod-chk"><input type="checkbox" value="do"> 🫧 DO</label>
+          <label class="mod-chk"><input type="checkbox" value="salinity"> 🧂 Salinity</label>
+          <label class="mod-chk"><input type="checkbox" value="relays"> ⚡ Relays</label>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" onclick="closeEditIotModal()">Cancel</button>
+        <button type="button" class="btn" onclick="saveEditIot()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-bg" id="edit-sync-modal" hidden onclick="if(event.target===this)closeEditSyncModal()">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div><h3 id="es-title">Edit Farm Group</h3><p>Update farm name, owner, seat limit, or Join PIN.</p></div>
+        <button type="button" class="modal-close" onclick="closeEditSyncModal()" aria-label="Close">✕</button>
+      </div>
+      <div class="field"><label for="es-client">Client Owner</label><select id="es-client"></select></div>
+      <div class="field"><label for="es-name">Farm / Sector Name</label><input id="es-name" type="text" autocomplete="off"></div>
+      <div class="field"><label for="es-max">Max Phones (Seats)</label><input id="es-max" type="number" min="1" max="50"></div>
+      <div class="field">
+        <label for="es-pin">Join PIN</label>
+        <div style="display:flex;gap:8px">
+          <input id="es-pin" type="text" autocomplete="off" style="flex:1">
+          <button type="button" class="btn ghost sm" onclick="document.getElementById('es-pin').value=String(Math.floor(100000+Math.random()*900000))">New PIN</button>
+        </div>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end">
+        <button type="button" class="btn ghost" onclick="closeEditSyncModal()">Cancel</button>
+        <button type="button" class="btn" onclick="saveEditSync()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast"></div>
 
   <script>
@@ -1185,7 +1343,9 @@ const HTML = `<!doctype html>
       dashboard: { title: 'Dashboard', sub: 'Overview of client licenses and app releases.' },
       clients: { title: 'Clients', sub: 'Search, renew, block, or copy codes for registered devices.' },
       updates: { title: 'App Updates', sub: 'Publish APK releases and review version history.' },
-      chat: { title: 'Chat Control', sub: 'Moderate community messages, mute users, or clear chat history.' }
+      chat: { title: 'Chat Control', sub: 'Moderate community messages, mute users, or clear chat history.' },
+      iot: { title: 'IoT Controllers', sub: 'Manage ESP32 farm controllers, sensors, and pairing PINs by client.' },
+      sync: { title: 'Cloud Team Sync', sub: 'Link 2–10+ phones per farm using isolated per-farm SQLite groups.' }
     };
 
     function esc(s) {
@@ -1227,6 +1387,8 @@ const HTML = `<!doctype html>
       document.getElementById('page-sub').textContent = meta.sub;
       toggleSidebar(false);
       if (name === 'chat') loadChatOverview();
+      if (name === 'iot') loadIotPortal();
+      if (name === 'sync') loadSyncPortal();
     }
 
     function formatExpiry(iso) {
@@ -2006,6 +2168,8 @@ const HTML = `<!doctype html>
       loadVersion();
       loadVersionHistory();
       if (document.getElementById('view-chat').classList.contains('active')) loadChatOverview();
+      if (document.getElementById('view-iot').classList.contains('active')) loadIotPortal();
+      if (document.getElementById('view-sync').classList.contains('active')) loadSyncPortal();
       toast('Refreshed', 'ok');
     }
 
@@ -2165,6 +2329,320 @@ const HTML = `<!doctype html>
       } catch (e) {
         toast(e.message || 'Action failed', 'err');
       }
+    }
+
+    // ---------- Unified IoT Controllers & Cloud Team Sync Views ----------
+    var iotDevsCache = [];
+    var iotSelectedClientId = '';
+    var iotEditingId = '';
+    var syncFarmsCache = [];
+    var syncEditingId = '';
+
+    function getCheckedPortalMods(sel) {
+      return Array.prototype.slice.call(document.querySelectorAll(sel + ' input[type=checkbox]:checked')).map(function(cb) { return cb.value; });
+    }
+    function copyPortalSecret(txt) {
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function() { toast('Copied secret to clipboard', 'ok'); });
+    }
+    function clientStatusFromRec(c) {
+      if (c.blocked) return 'Blocked';
+      if (c.expiresAt && Date.parse(c.expiresAt) < Date.now()) return 'Expired';
+      return 'Active';
+    }
+    function mapIotControllersToClients() {
+      var byDev = {};
+      var byName = {};
+      var groups = clientsCache.map(function(c) {
+        var did = String(c.deviceId || '').toUpperCase();
+        var item = Object.assign({}, c, { deviceId: did, controllers: [], onlineCount: 0 });
+        byDev[did] = item;
+        var nm = String(c.client || '').trim().toLowerCase();
+        if (nm && !byName[nm]) byName[nm] = item;
+        return item;
+      });
+      var unassigned = [];
+      iotDevsCache.forEach(function(d) {
+        var t = null;
+        var aId = String(d.assignedDeviceId || '').trim().toUpperCase();
+        if (aId && byDev[aId]) t = byDev[aId];
+        if (!t && Array.isArray(d.pairedClients)) {
+          for (var i = 0; i < d.pairedClients.length; i++) {
+            var pid = String(d.pairedClients[i] || '').toUpperCase();
+            if (byDev[pid]) { t = byDev[pid]; break; }
+          }
+        }
+        if (!t && d.clientName) {
+          var nk = String(d.clientName).trim().toLowerCase();
+          if (byName[nk]) t = byName[nk];
+        }
+        if (t) {
+          t.controllers.push(d);
+          if (d.online) t.onlineCount++;
+        } else {
+          unassigned.push(d);
+        }
+      });
+      return { groups: groups, unassigned: unassigned };
+    }
+    function buildIotDeviceRowsHtml(list) {
+      if (!list.length) return '<tr><td colspan="6" style="color:var(--muted)">No IoT controllers assigned yet.</td></tr>';
+      return list.map(function(x) {
+        var t = x.telemetry || {};
+        var readings = [];
+        if (t.temp != null) readings.push('Temp: ' + t.temp + ' °C');
+        if (t.flow_lph != null) readings.push('Flow: ' + t.flow_lph + ' L/h');
+        if (t.ph != null) readings.push('pH: ' + t.ph);
+        var idArg = JSON.stringify(x.iotId).replace(/"/g, '&quot;');
+        var secArg = JSON.stringify(x.deviceSecret).replace(/"/g, '&quot;');
+        return '<tr>' +
+          '<td><strong>' + esc(x.iotId) + '</strong><br><span style="color:var(--muted);font-size:12px">' + esc(x.name) + '</span></td>' +
+          '<td><span class="pill ok">' + esc(x.roleLabel || 'General') + '</span></td>' +
+          '<td><code>' + esc(x.pairPin) + '</code> <button type="button" class="btn ghost sm" onclick="copyPortalSecret(' + secArg + ')">Copy Secret</button></td>' +
+          '<td><span class="pill ' + (x.online ? 'ok' : 'off') + '">' + (x.online ? 'Online' : 'Offline') + '</span></td>' +
+          '<td>' + (readings.length ? esc(readings.join(' · ')) : '<span style="color:var(--muted)">No data</span>') + '</td>' +
+          '<td><div style="display:flex;gap:6px"><button type="button" class="btn ghost sm" onclick="openEditIotModal(' + idArg + ')">Edit</button><button type="button" class="btn danger sm" onclick="delIotDev(' + idArg + ')">Delete</button></div></td>' +
+        '</tr>';
+      }).join('');
+    }
+    function renderIotClients() {
+      var mapped = mapIotControllersToClients();
+      var q = (document.getElementById('iot-q-search') ? document.getElementById('iot-q-search').value : '').toLowerCase().trim();
+      var onTot = iotDevsCache.filter(function(d) { return d.online; }).length;
+      document.getElementById('iot-k-clients').textContent = clientsCache.length;
+      document.getElementById('iot-k-devs').textContent = iotDevsCache.length;
+      document.getElementById('iot-k-on').textContent = onTot;
+      document.getElementById('iot-k-un').textContent = mapped.unassigned.length;
+
+      var listView = document.getElementById('iot-clients-view');
+      var detView = document.getElementById('iot-detail-view');
+      if (iotSelectedClientId) {
+        var grp = mapped.groups.find(function(g) { return g.deviceId === iotSelectedClientId; });
+        if (!grp) { iotSelectedClientId = ''; }
+        else {
+          listView.hidden = true;
+          detView.hidden = false;
+          document.getElementById('iot-d-title').textContent = (grp.client || grp.deviceId) + ' (' + grp.deviceId + ')';
+          document.getElementById('iot-d-sub').textContent = 'License: ' + clientStatusFromRec(grp) + ' · ' + grp.controllers.length + ' controllers (' + grp.onlineCount + ' online)';
+          document.getElementById('iot-client-devs-wrap').innerHTML = '<table><thead><tr><th>Controller</th><th>Purpose</th><th>PIN &amp; Secret</th><th>Status</th><th>Live Readings</th><th>Actions</th></tr></thead><tbody>' + buildIotDeviceRowsHtml(grp.controllers) + '</tbody></table>';
+          return;
+        }
+      }
+      detView.hidden = true;
+      listView.hidden = false;
+
+      var filtered = mapped.groups.filter(function(g) {
+        if (!q) return true;
+        return ([g.client, g.deviceId].concat(g.controllers.map(function(c) { return c.iotId + ' ' + c.name; })).join(' ').toLowerCase()).indexOf(q) >= 0;
+      });
+      var wrap = document.getElementById('iot-clients-wrap');
+      if (!filtered.length) {
+        wrap.innerHTML = '<div class="empty-state">No licensed clients match.</div>';
+      } else {
+        wrap.innerHTML = '<table><thead><tr><th>Client</th><th>Device ID</th><th>License</th><th>IoT Controllers</th><th>Actions</th></tr></thead><tbody>' +
+          filtered.map(function(g) {
+            var st = clientStatusFromRec(g);
+            var cls = st === 'Active' ? 'ok' : (st === 'Blocked' ? 'blk' : 'exp');
+            var didArg = JSON.stringify(g.deviceId).replace(/"/g, '&quot;');
+            return '<tr>' +
+              '<td><strong>' + esc(g.client || g.deviceId) + '</strong></td>' +
+              '<td><code class="dev">' + esc(g.deviceId) + '</code></td>' +
+              '<td><span class="pill ' + cls + '">' + st + '</span></td>' +
+              '<td>' + g.controllers.length + ' (' + g.onlineCount + ' online)</td>' +
+              '<td><button type="button" class="btn sm" onclick="openIotClient(' + didArg + ')">Manage IoT &rarr;</button></td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody></table>';
+      }
+
+      var unCard = document.getElementById('iot-unassigned-card');
+      if (mapped.unassigned.length) {
+        unCard.hidden = false;
+        document.getElementById('iot-unassigned-wrap').innerHTML = '<table><thead><tr><th>Controller</th><th>Purpose</th><th>PIN &amp; Secret</th><th>Status</th><th>Live Readings</th><th>Actions</th></tr></thead><tbody>' + buildIotDeviceRowsHtml(mapped.unassigned) + '</tbody></table>';
+      } else {
+        unCard.hidden = true;
+      }
+    }
+    function openIotClient(did) { iotSelectedClientId = String(did || '').toUpperCase(); renderIotClients(); }
+    function closeIotClient() { iotSelectedClientId = ''; renderIotClients(); }
+    async function loadIotPortal() {
+      try {
+        var r = await fetch('/api/iot-admin/devices');
+        var d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'IoT server error');
+        iotDevsCache = d.devices || [];
+        renderIotClients();
+      } catch (e) {
+        document.getElementById('iot-clients-wrap').innerHTML = '<div class="empty-state">' + esc(e.message || 'Could not reach IoT server') + '</div>';
+      }
+    }
+    async function createIotController() {
+      var grp = clientsCache.find(function(c) { return String(c.deviceId || '').toUpperCase() === iotSelectedClientId; });
+      if (!grp) return;
+      var name = (document.getElementById('iot-new-name').value || '').trim();
+      var mods = getCheckedPortalMods('#iot-new-mods');
+      try {
+        var r = await fetch('/api/iot-admin/devices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clientName: grp.client, assignedDeviceId: grp.deviceId, name: name, modules: mods })
+        });
+        if (!r.ok) throw new Error('Create failed');
+        document.getElementById('iot-new-name').value = '';
+        toast('IoT controller created', 'ok');
+        await loadIotPortal();
+      } catch (e) { toast(e.message || 'Error', 'err'); }
+    }
+    function openEditIotModal(iotId) {
+      var x = iotDevsCache.find(function(d) { return d.iotId === iotId; });
+      if (!x) return;
+      iotEditingId = iotId;
+      document.getElementById('ei-title').textContent = 'Edit ' + iotId;
+      var sel = document.getElementById('ei-client');
+      var opts = '<option value="">-- Unassigned --</option>';
+      clientsCache.forEach(function(c) { opts += '<option value="' + esc(c.deviceId) + '">' + esc(c.client) + ' (' + esc(c.deviceId) + ')</option>'; });
+      sel.innerHTML = opts;
+      sel.value = x.assignedDeviceId || '';
+      document.getElementById('ei-name').value = x.name || '';
+      var mods = x.modules || [];
+      document.querySelectorAll('#ei-mods input[type=checkbox]').forEach(function(cb) { cb.checked = mods.indexOf(cb.value) >= 0; });
+      document.getElementById('edit-iot-modal').hidden = false;
+    }
+    function closeEditIotModal() { document.getElementById('edit-iot-modal').hidden = true; }
+    async function saveEditIot() {
+      if (!iotEditingId) return;
+      var did = document.getElementById('ei-client').value;
+      var cli = clientsCache.find(function(c) { return String(c.deviceId || '').toUpperCase() === did; });
+      await fetch('/api/iot-admin/devices/' + encodeURIComponent(iotEditingId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientName: cli ? cli.client : '',
+          assignedDeviceId: cli ? cli.deviceId : '',
+          name: document.getElementById('ei-name').value.trim(),
+          modules: getCheckedPortalMods('#ei-mods')
+        })
+      });
+      closeEditIotModal();
+      toast('Controller updated', 'ok');
+      await loadIotPortal();
+    }
+    async function delIotDev(iotId) {
+      if (!confirm('Delete controller ' + iotId + '?')) return;
+      await fetch('/api/iot-admin/devices/' + encodeURIComponent(iotId), { method: 'DELETE' });
+      toast('Deleted ' + iotId, 'ok');
+      await loadIotPortal();
+    }
+
+    function fmtSyncBytes(b) { if (!b) return '0 KB'; if (b < 1048576) return Math.max(1, Math.round(b / 1024)) + ' KB'; return (b / 1048576).toFixed(1) + ' MB'; }
+    function populateSyncClientSelect(elId, selectedVal) {
+      var sel = document.getElementById(elId);
+      if (!sel) return;
+      var opts = '<option value="">-- Optional / Any Licensed Client --</option>';
+      clientsCache.forEach(function(c) { opts += '<option value="' + esc(c.deviceId) + '">' + esc(c.client) + ' (' + esc(c.deviceId) + ')</option>'; });
+      sel.innerHTML = opts;
+      if (selectedVal !== undefined) sel.value = selectedVal;
+    }
+    function renderSyncFarms() {
+      var q = (document.getElementById('sync-q-search') ? document.getElementById('sync-q-search').value : '').toLowerCase().trim();
+      var phonesTot = 0, bytesTot = 0;
+      syncFarmsCache.forEach(function(f) { phonesTot += f.deviceCount || 0; bytesTot += f.dbSizeBytes || 0; });
+      document.getElementById('sync-k-farms').textContent = syncFarmsCache.length;
+      document.getElementById('sync-k-phones').textContent = phonesTot;
+      document.getElementById('sync-k-size').textContent = fmtSyncBytes(bytesTot);
+
+      var filtered = syncFarmsCache.filter(function(f) {
+        if (!q) return true;
+        return ([f.farmId, f.name, f.clientName, f.assignedDeviceId].concat((f.devices || []).map(function(d) { return d.deviceId + ' ' + d.label; })).join(' ').toLowerCase()).indexOf(q) >= 0;
+      });
+      var wrap = document.getElementById('sync-farms-wrap');
+      if (!filtered.length) {
+        wrap.innerHTML = '<div class="empty-state">No Farm Sync Groups created yet.</div>';
+        return;
+      }
+      wrap.innerHTML = filtered.map(function(f) {
+        var fidArg = JSON.stringify(f.farmId).replace(/"/g, '&quot;');
+        var rows = (f.devices || []).length ? (f.devices || []).map(function(d) {
+          var didArg = JSON.stringify(d.deviceId).replace(/"/g, '&quot;');
+          return '<tr><td><code>' + esc(d.deviceId) + '</code></td><td><strong>' + esc(d.label || 'Phone') + '</strong></td><td>' + (d.lastSyncAt ? esc(d.lastSyncAt.slice(0, 19).replace('T', ' ')) : 'Never') + ' (seq ' + (d.lastSeq || 0) + ')</td><td><button type="button" class="btn danger sm" onclick="removeSyncSeat(' + fidArg + ',' + didArg + ')">Remove Seat</button></td></tr>';
+        }).join('') : '<tr><td colspan="4" style="color:var(--muted)">No phones connected yet. Use Farm ID <strong>' + esc(f.farmId) + '</strong> &amp; PIN <code>' + esc(f.joinPin) + '</code> in mobile Settings &rarr; Cloud Team Sync.</td></tr>';
+        return '<div class="card" style="margin-bottom:12px;border:1px solid var(--border)">' +
+          '<div class="card-head"><div><strong>🌾 ' + esc(f.farmId) + ' · ' + esc(f.name) + '</strong> <span class="pill ok">' + f.deviceCount + '/' + f.maxDevices + ' Phones</span> <span class="pill off">' + fmtSyncBytes(f.dbSizeBytes) + ' SQLite</span><div style="font-size:12px;color:var(--muted);margin-top:4px">' + (f.clientName ? ('Owner: ' + esc(f.clientName) + ' · ') : '') + 'Join PIN: <code>' + esc(f.joinPin) + '</code></div></div>' +
+          '<div class="btn-row"><button type="button" class="btn ghost sm" onclick="openEditSyncModal(' + fidArg + ')">Edit</button><button type="button" class="btn danger sm" onclick="deleteSyncFarm(' + fidArg + ')">Delete Group</button></div></div>' +
+          '<div class="table-wrap"><table><thead><tr><th>Phone Device ID</th><th>Label</th><th>Last Sync</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+      }).join('');
+    }
+    async function loadSyncPortal() {
+      populateSyncClientSelect('sync-new-client', document.getElementById('sync-new-client').value);
+      try {
+        var r = await fetch('/api/sync-admin/farms');
+        var d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'Sync server error');
+        syncFarmsCache = d.farms || [];
+        document.getElementById('sync-k-status').textContent = 'Online';
+        renderSyncFarms();
+      } catch (e) {
+        document.getElementById('sync-k-status').textContent = 'Offline';
+        document.getElementById('sync-farms-wrap').innerHTML = '<div class="empty-state">' + esc(e.message || 'Could not reach Cloud Sync server') + '</div>';
+      }
+    }
+    async function createSyncFarm() {
+      var did = document.getElementById('sync-new-client').value;
+      var cli = clientsCache.find(function(c) { return String(c.deviceId || '').toUpperCase() === did; });
+      var name = (document.getElementById('sync-new-name').value || '').trim();
+      var maxDevices = Math.max(1, Math.min(50, parseInt(document.getElementById('sync-new-max').value, 10) || 4));
+      var r = await fetch('/api/sync-admin/farms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name || (cli ? cli.client + ' Cloud' : 'Crab Farm Sector'), maxDevices: maxDevices, clientName: cli ? cli.client : '', assignedDeviceId: cli ? cli.deviceId : '' })
+      });
+      if (r.ok) {
+        document.getElementById('sync-new-name').value = '';
+        toast('Farm Sync Group created', 'ok');
+        await loadSyncPortal();
+      }
+    }
+    function openEditSyncModal(farmId) {
+      var f = syncFarmsCache.find(function(x) { return x.farmId === farmId; });
+      if (!f) return;
+      syncEditingId = farmId;
+      document.getElementById('es-title').textContent = 'Edit ' + farmId;
+      populateSyncClientSelect('es-client', f.assignedDeviceId || '');
+      document.getElementById('es-name').value = f.name || '';
+      document.getElementById('es-max').value = f.maxDevices || 4;
+      document.getElementById('es-pin').value = f.joinPin || '';
+      document.getElementById('edit-sync-modal').hidden = false;
+    }
+    function closeEditSyncModal() { document.getElementById('edit-sync-modal').hidden = true; }
+    async function saveEditSync() {
+      if (!syncEditingId) return;
+      var did = document.getElementById('es-client').value;
+      var cli = clientsCache.find(function(c) { return String(c.deviceId || '').toUpperCase() === did; });
+      await fetch('/api/sync-admin/farms/' + encodeURIComponent(syncEditingId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: document.getElementById('es-name').value.trim(),
+          maxDevices: Math.max(1, Math.min(50, parseInt(document.getElementById('es-max').value, 10) || 4)),
+          joinPin: document.getElementById('es-pin').value.trim(),
+          clientName: cli ? cli.client : '',
+          assignedDeviceId: cli ? cli.deviceId : ''
+        })
+      });
+      closeEditSyncModal();
+      toast('Farm group updated', 'ok');
+      await loadSyncPortal();
+    }
+    async function removeSyncSeat(farmId, devId) {
+      if (!confirm('Disconnect ' + devId + ' from ' + farmId + '?')) return;
+      await fetch('/api/sync-admin/farms/' + encodeURIComponent(farmId) + '/devices/' + encodeURIComponent(devId), { method: 'DELETE' });
+      toast('Seat removed', 'ok');
+      await loadSyncPortal();
+    }
+    async function deleteSyncFarm(farmId) {
+      if (!confirm('Delete ' + farmId + ' and permanently delete its SQLite database?')) return;
+      await fetch('/api/sync-admin/farms/' + encodeURIComponent(farmId), { method: 'DELETE' });
+      toast('Deleted ' + farmId + ' and its SQLite DB', 'ok');
+      await loadSyncPortal();
     }
 
     document.getElementById('host-label').textContent = location.host || '127.0.0.1:4545';
@@ -2462,15 +2940,13 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Proxy Chat Control admin calls to farm-chat-server
-  if (urlPath.startsWith('/api/chat-admin/')) {
-    const targetPath = '/api/admin/' + urlPath.slice('/api/chat-admin/'.length);
+  function proxyAdminBackend(req, res, serverBase, targetPath, user, pass, label) {
     let body = '';
     req.on('data', c => body += c);
     req.on('end', () => {
-      const targetUrl = new URL(CHAT_SERVER_BASE + targetPath);
+      const targetUrl = new URL(serverBase + targetPath);
       const client = targetUrl.protocol === 'https:' ? https : http;
-      const authHeader = 'Basic ' + Buffer.from(CHAT_ADMIN_USER + ':' + CHAT_ADMIN_PASS).toString('base64');
+      const authHeader = 'Basic ' + Buffer.from(user + ':' + pass).toString('base64');
       const headers = { Authorization: authHeader };
       if (body) {
         headers['Content-Type'] = 'application/json';
@@ -2493,17 +2969,27 @@ const server = http.createServer((req, res) => {
       });
       proxyReq.on('error', () => {
         res.writeHead(502, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Chat server unreachable at ' + CHAT_SERVER_BASE }));
+        res.end(JSON.stringify({ error: label + ' unreachable at ' + serverBase }));
       });
       proxyReq.on('timeout', () => {
         proxyReq.destroy();
         res.writeHead(504, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Chat server timeout' }));
+        res.end(JSON.stringify({ error: label + ' timeout' }));
       });
       if (body) proxyReq.write(body);
       proxyReq.end();
     });
-    return;
+  }
+
+  // Proxy Chat Control, IoT Controllers & Cloud Sync admin calls
+  if (urlPath.startsWith('/api/chat-admin/')) {
+    return proxyAdminBackend(req, res, CHAT_SERVER_BASE, '/api/admin/' + urlPath.slice('/api/chat-admin/'.length), CHAT_ADMIN_USER, CHAT_ADMIN_PASS, 'Chat server');
+  }
+  if (urlPath.startsWith('/api/iot-admin/')) {
+    return proxyAdminBackend(req, res, IOT_SERVER_BASE, '/api/admin/' + urlPath.slice('/api/iot-admin/'.length), IOT_ADMIN_USER, IOT_ADMIN_PASS, 'IoT server');
+  }
+  if (urlPath.startsWith('/api/sync-admin/')) {
+    return proxyAdminBackend(req, res, SYNC_SERVER_BASE, '/api/admin/' + urlPath.slice('/api/sync-admin/'.length), SYNC_ADMIN_USER, SYNC_ADMIN_PASS, 'Sync server');
   }
 
   res.writeHead(404);

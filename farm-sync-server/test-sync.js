@@ -50,16 +50,14 @@ async function run() {
 
   await new Promise(resolve => licServer.listen(4589, '127.0.0.1', resolve));
 
-  // Spawn farm-sync-server with isolated PORT=4579 using temp copy of server or real data cleaned after
-  const dataDir = path.join(__dirname, 'data');
-  const hadData = fs.existsSync(dataDir);
-  const backupDir = path.join(__dirname, 'data_backup_tmp');
-  if (hadData) fs.renameSync(dataDir, backupDir);
+  // Spawn farm-sync-server with isolated PORT=4579 & temp SYNC_DATA_DIR
+  const dataDir = tmpData;
 
   const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], {
     env: Object.assign({}, process.env, {
       PORT: '4579',
       HOST: '127.0.0.1',
+      SYNC_DATA_DIR: dataDir,
       LICENSE_BASE: 'http://127.0.0.1:4589',
       ADMIN_USER: 'admin',
       ADMIN_PASS: 'testpass'
@@ -177,15 +175,32 @@ async function run() {
     const rPull4 = await fetch(base + '/api/sync/pull?deviceId=CRAB-AAA4-0004&farmId=FARM-1001&since=' + seqBefore);
     const dPull4 = await rPull4.json();
     assert.strictEqual(dPull4.changes.length, 2);
-    assert.ok(fs.existsSync(path.join(dataDir, 'farms', 'FARM-1001.sqlite')));
+    const sqliteFile = path.join(dataDir, 'farms', 'FARM-1001.sqlite');
+    assert.ok(fs.existsSync(sqliteFile));
 
-    console.log('ALL SYNC TESTS PASSED (4 phones synced, 5th seat blocked, per-farm SQLite verified)');
+    // Edit Farm Group (increase seats 4 -> 6, rename, new PIN)
+    const rEdit = await fetch(base + '/api/admin/farms/FARM-1001', {
+      method: 'PUT',
+      headers: authHdr,
+      body: JSON.stringify({ name: 'Big Kochi Updated', maxDevices: 6, joinPin: '998877' })
+    });
+    const dEdit = await rEdit.json();
+    assert.strictEqual(rEdit.status, 200);
+    assert.strictEqual(dEdit.farm.name, 'Big Kochi Updated');
+    assert.strictEqual(dEdit.farm.maxDevices, 6);
+    assert.strictEqual(dEdit.farm.joinPin, '998877');
+
+    // Delete Farm Group -> removes registry entry AND .sqlite files from disk
+    const rDel = await fetch(base + '/api/admin/farms/FARM-1001', { method: 'DELETE', headers: authHdr });
+    assert.strictEqual(rDel.status, 200);
+    assert.strictEqual(fs.existsSync(sqliteFile), false);
+
+    console.log('ALL SYNC TESTS PASSED (4 phones synced, 5th seat blocked, edit & delete SQLite verified)');
   } finally {
     srv.kill();
     licServer.close();
     await new Promise(r => setTimeout(r, 300));
     fs.rmSync(dataDir, { recursive: true, force: true });
-    if (hadData) fs.renameSync(backupDir, dataDir);
   }
 }
 

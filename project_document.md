@@ -281,6 +281,8 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-27**: Polished unified `farm-license-tool/server.js` UI (`input[type=search]` styling, `.pill.exp`/`.pill.off` colors, `.mod-chk` sensor chips, responsive form stacking, and single topbar `Refresh` button).
+- **2026-12-27**: Unified **IoT Controllers** (`#view-iot`, `/api/iot-admin/*`) and **Cloud Team Sync** (`#view-sync`, `/api/sync-admin/*`) directly into the License Portal sidebar (`farm-license-tool/server.js`), and added `PUT /api/admin/farms/:farmId` (Edit Farm Group, max seats, owner, Join PIN) + clean async SQLite handle close before file unlink on delete (`farm-sync-server/server.js`, `test-sync.js`).
 - **2026-12-27**: Added **Option A Multi-Phone Cloud Team Sync** (`farm-sync-server/` on port `4570` + `farm-offline-app/www/js/offline-db.js`, `app.js`, `index.html`): per-farm isolated SQLite WAL databases (`data/farms/<FARM_ID>.sqlite`) with LRU handle eviction (max 15 open DBs), license verification + seat limits (`maxDevices`), collision-free per-phone record IDs, offline mutation outbox queue, automatic 8s incremental sync across multiple phones, and Settings → Cloud Team Sync UI.
 - **2026-12-27**: Added custom Crab + IoT Wi-Fi signal SVG favicon (`/favicon.svg` and `/favicon.ico`) and header brand badge to `farm-iot-server/server.js` (`iot.bmaker.in`).
 - **2026-12-27**: Bumped `farm-offline-app` to `versionCode: 12` (`versionName: "1.5.7"`) in `www/js/license.js` and `android/app/build.gradle`, fixed `fetchIotState()` in `farm-offline-app/www/js/app.js` to persist updated controller names/roles via `saveIotConfig(cfg)`, prevented duplicate `name`/`roleLabel` display in `#iot-devices-list`, and prioritized `d.name` for telemetry history labels.
