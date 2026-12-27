@@ -70,6 +70,17 @@
       </div>
     </div>
     <div class="top-actions">
+      <button class="btn info-clr ghost" id="btn-iot-hdr" aria-label="IoT Controllers" title="IoT Controllers &amp; Setup" hidden>
+        <span class="desk-settings-lbl" id="btn-iot-desk-lbl">IoT</span>
+        <span class="mob-settings-ico" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+            <circle cx="12" cy="19" r="1.2" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="iot-hdr-dot off" id="btn-iot-dot" hidden></span>
+      </button>
       <button class="btn info-clr ghost" id="btn-params" aria-label="System Parameters" title="Parameters &amp; Formulas" hidden>
         <span class="desk-settings-lbl">Params</span>
         <span class="mob-settings-ico" aria-hidden="true">
@@ -351,7 +362,7 @@
 
   <!-- 4. MONITOR VIEW -->
   <section class="view" id="view-monitor" hidden>
-    <div class="mon-cs-banner">
+    <div class="mon-cs-banner" id="mon-cs-banner">
       <div class="mon-cs-badge"><span class="mon-cs-dot"></span> Coming Soon · IoT Module</div>
       <h3>Live Farm Monitoring is Coming Soon</h3>
       <p>Connect automatic water probes &amp; pump controllers in an upcoming update. Values below are sample preview data only.</p>
@@ -369,7 +380,7 @@
           <h2 style="margin:0;font-size:18px;font-weight:700">Live Aquaculture Gauges</h2>
           <p class="muted" style="margin:2px 0 0;font-size:13px">Real-time water quality meters &amp; telemetry indicators</p>
         </div>
-        <div class="meters-badge mon-sample-badge">SAMPLE PREVIEW</div>
+        <div class="meters-badge mon-sample-badge" id="mon-sample-badge">SAMPLE PREVIEW</div>
       </div>
       <div class="meters-grid" id="monitor-meters-grid">
         <!-- Rendered dynamically by app.js -->
@@ -1117,6 +1128,44 @@
       <button type="button" class="btn primary full-w" id="upd-download-btn">Update Now</button>
       <button type="button" class="btn full-w" id="upd-later-btn">Later</button>
     </div>
+  </div>
+</div>
+
+<!-- IOT CONTROLLER CONFIG & PAIRING MODAL (Opened from Monitor header button) -->
+<div class="modal" id="iot-pair-modal" hidden style="z-index:120">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="iot-pair-title">
+    <h2 id="iot-pair-title">IoT Controllers</h2>
+
+    <div id="iot-devices-section" hidden style="margin-bottom:8px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+        <span class="muted" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em">Connected Hardware</span>
+        <button type="button" class="btn small" id="iot-modal-refresh">Refresh</button>
+      </div>
+      <div id="iot-devices-list" class="iot-dev-list"></div>
+    </div>
+
+    <form id="iot-pair-form" novalidate style="display:flex;flex-direction:column;gap:10px;margin-top:4px">
+      <div class="muted" id="iot-add-lbl" style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em">Connect New Controller</div>
+      <div class="field full">
+        <label class="lbl" for="iot-id-input">Controller ID</label>
+        <input id="iot-id-input" type="text" maxlength="24" autocomplete="off" placeholder="e.g. IOT-1001">
+      </div>
+      <div class="field full">
+        <label class="lbl" for="iot-pin-input">Pairing PIN</label>
+        <input id="iot-pin-input" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="e.g. 482910">
+      </div>
+      <details style="font-size:12px">
+        <summary style="cursor:pointer;color:var(--muted);font-weight:600">Advanced: IoT Server URL</summary>
+        <div class="field full" style="margin-top:8px">
+          <input id="iot-url-input" type="url" autocomplete="off" placeholder="https://iot.bmaker.in">
+        </div>
+      </details>
+      <p id="iot-pair-err" hidden style="margin:0;font-size:12.5px;color:#dc2626;font-weight:600"></p>
+      <div class="actions">
+        <button type="button" class="btn" id="iot-pair-cancel">Close</button>
+        <button type="submit" class="btn primary" id="iot-pair-save">Connect</button>
+      </div>
+    </form>
   </div>
 </div>
 

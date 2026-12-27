@@ -2927,8 +2927,10 @@ body.theme-night #h-stats .stat .v {
   }
 
   #btn-settings,
-  #btn-params {
+  #btn-params,
+  #btn-iot-hdr {
     color: #e0f2fe !important;
+    position: relative;
   }
   #btn-params[aria-pressed="true"] {
     background: rgba(255, 255, 255, 0.22) !important;
@@ -2949,7 +2951,8 @@ body.theme-night #h-stats .stat .v {
 
   body.theme-night #user-display { color: #f8fafc !important; }
   body.theme-night #btn-settings,
-  body.theme-night #btn-params { color: #7dd3fc !important; }
+  body.theme-night #btn-params,
+  body.theme-night #btn-iot-hdr { color: #7dd3fc !important; }
   body.theme-night #btn-header-logout { color: #fda4af !important; }
 }
 
@@ -4229,6 +4232,122 @@ body.theme-night .mon-sample-pill {
   border-color: rgba(251, 191, 36, 0.36) !important;
 }
 
+.iot-hdr-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid #0b1f3a;
+}
+
+.iot-hdr-dot[hidden],
+#btn-iot-hdr[hidden] {
+  display: none !important;
+}
+
+.iot-hdr-dot.on {
+  background: #10b981;
+  box-shadow: 0 0 6px #10b981;
+}
+
+.iot-hdr-dot.off {
+  background: #f59e0b;
+}
+
+.iot-dev-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  margin-bottom: 10px;
+}
+
+.iot-dev-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--surface-alt, #f8fafc);
+}
+
+.iot-dev-row[aria-current="true"] {
+  border-color: #0284c7;
+  background: rgba(2, 132, 199, 0.08);
+}
+
+.iot-dev-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.iot-dev-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.iot-dev-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.iot-dev-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.meter-src-tag {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369a1;
+  border: 1px solid rgba(2, 132, 199, 0.25);
+}
+
+.gauge-status.off {
+  background: rgba(148, 163, 184, 0.16);
+  color: #64748b;
+}
+
+body.theme-night .iot-dev-row {
+  background: rgba(15, 37, 63, 0.72);
+  border-color: rgba(56, 189, 248, 0.18);
+}
+
+body.theme-night .iot-dev-row[aria-current="true"] {
+  background: rgba(2, 132, 199, 0.22);
+  border-color: #38bdf8;
+}
+
+body.theme-night .meter-src-tag {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.3);
+}
+
+body.theme-night .gauge-status.off {
+  color: #94a3b8;
+}
+
+
 
 /* Desktop defaults for mobile-only mockup elements */
 .mob-hero-title,
@@ -4321,13 +4440,16 @@ body.theme-night .mon-sample-pill {
 
   /* Kill the legacy gear pseudo-element so only the sliders SVG shows */
   #btn-settings::before,
-  #btn-params::before {
+  #btn-params::before,
+  #btn-iot-hdr::before {
     content: none !important;
     display: none !important;
   }
 
   #btn-settings,
-  #btn-params {
+  #btn-params,
+  #btn-iot-hdr {
+    position: relative;
     width: 42px;
     height: 42px;
     min-width: 42px;
@@ -4341,12 +4463,14 @@ body.theme-night .mon-sample-pill {
     justify-content: center;
   }
 
-  #btn-params[aria-pressed="true"] {
-    background: #0284c7 !important;
+  #btn-params[aria-pressed="true"],
+  #btn-iot-hdr[data-paired="true"] {
+    background: rgba(2, 132, 199, 0.38) !important;
     border-color: #38bdf8 !important;
   }
 
-  #btn-params[hidden] {
+  #btn-params[hidden],
+  #btn-iot-hdr[hidden] {
     display: none !important;
   }
 

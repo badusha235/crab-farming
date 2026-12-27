@@ -1,0 +1,11 @@
+{
+  "name": "farm-iot-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud IoT hub & ESP32 bridge for Crab Farm mobile app",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "sim": "node sim-esp32.js"
+  }
+}

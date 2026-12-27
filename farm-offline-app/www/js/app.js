@@ -2805,12 +2805,369 @@
     '</svg>';
   }
 
+
+  /* ---------- Cloud ESP32 IoT Client (Multi-Controller) ---------- */
+  var IOT_CFG_KEY = 'crab_iot_cfg_v1';
+  var IOT_CACHE_KEY = 'crab_iot_cache_v1';
+  var DEFAULT_IOT_SERVER = 'https://iot.bmaker.in';
+  var iotStatesById = {};
+  var iotPollTimer = null;
+  var iotFetching = false;
+
+  function getIotConfig() {
+    try {
+      var raw = localStorage.getItem(IOT_CFG_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (parsed && parsed.iotId && !Array.isArray(parsed.devices)) {
+        // Migrate legacy single-controller config seamlessly
+        var migrated = {
+          devices: [{ iotId: parsed.iotId, serverBase: parsed.serverBase || DEFAULT_IOT_SERVER, name: parsed.name || parsed.iotId }],
+          activeIotId: 'ALL'
+        };
+        saveIotConfig(migrated);
+        return migrated;
+      }
+      if (parsed && Array.isArray(parsed.devices) && parsed.devices.length) {
+        if (!parsed.activeIotId) parsed.activeIotId = 'ALL';
+        return parsed;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function saveIotConfig(cfg) {
+    try { localStorage.setItem(IOT_CFG_KEY, JSON.stringify(cfg)); } catch (e) {}
+  }
+
+  function loadIotCache() {
+    try {
+      var raw = localStorage.getItem(IOT_CACHE_KEY);
+      var parsed = raw ? JSON.parse(raw) : {};
+      if (parsed && parsed.iotId) {
+        var m = {}; m[parsed.iotId] = parsed; return m;
+      }
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (e) { return {}; }
+  }
+
+  function saveIotCacheMap() {
+    try { localStorage.setItem(IOT_CACHE_KEY, JSON.stringify(iotStatesById)); } catch (e) {}
+  }
+
+  function getIotDeviceId() {
+    return (window.CrabLicense && window.CrabLicense.getDeviceId) ? window.CrabLicense.getDeviceId() : '';
+  }
+
+  function getActiveIotDevices(cfg) {
+    if (!cfg || !Array.isArray(cfg.devices) || !cfg.devices.length) return [];
+    if (!cfg.activeIotId || cfg.activeIotId === 'ALL') return cfg.devices;
+    var found = cfg.devices.filter(function (d) { return d.iotId === cfg.activeIotId; });
+    return found.length ? found : cfg.devices;
+  }
+
+  function getMergedIotTelemetry(cfg) {
+    var activeDevs = getActiveIotDevices(cfg);
+    var out = {
+      onlineCount: 0,
+      totalCount: activeDevs.length,
+      latestSeenAt: null,
+      vals: { temp: null, ph: null, do: null, salinity: null, nh3: null, flow_lph: null },
+      srcs: { temp: '', ph: '', do: '', salinity: '', nh3: '', flow_lph: '' }
+    };
+    activeDevs.forEach(function (d) {
+      var st = iotStatesById[d.iotId];
+      if (!st) return;
+      if (st.online) out.onlineCount++;
+      if (st.lastSeenAt && (!out.latestSeenAt || String(st.lastSeenAt) > String(out.latestSeenAt))) {
+        out.latestSeenAt = st.lastSeenAt;
+      }
+      var t = st.telemetry;
+      if (!t) return;
+      ['temp', 'ph', 'do', 'salinity', 'nh3', 'flow_lph'].forEach(function (k) {
+        if (typeof t[k] === 'number' && !isNaN(t[k])) {
+          if (out.vals[k] === null || st.online) {
+            out.vals[k] = t[k];
+            out.srcs[k] = d.iotId;
+          }
+        }
+      });
+    });
+    return out;
+  }
+
+  function syncIotHistoryToReadings(cfg) {
+    var activeDevs = getActiveIotDevices(cfg);
+    var localOnly = (S.readings || []).filter(function (r) { return !r._iot; });
+    var iotPts = [];
+    activeDevs.forEach(function (d) {
+      var st = iotStatesById[d.iotId];
+      if (!st || !Array.isArray(st.history)) return;
+      st.history.forEach(function (pt, idx) {
+        iotPts.push({
+          id: 'iot-' + d.iotId + '-' + idx,
+          source: (pt.source || d.name || d.iotId) + ' (' + d.iotId + ')',
+          time: pt.time || new Date(pt.ts || Date.now()).toISOString(),
+          temp: pt.temp,
+          ph: pt.ph,
+          flow_lph: pt.flow_lph,
+          _iot: true
+        });
+      });
+    });
+    S.readings = localOnly.concat(iotPts);
+  }
+
+  function syncIotHeaderBtn() {
+    var btn = $('#btn-iot-hdr');
+    if (!btn) return;
+    btn.hidden = (S.tab !== 'monitor');
+    var cfg = getIotConfig();
+    var dot = $('#btn-iot-dot');
+    var lbl = $('#btn-iot-desk-lbl');
+    if (!cfg) {
+      btn.removeAttribute('data-paired');
+      if (dot) dot.hidden = true;
+      if (lbl) lbl.textContent = 'IoT';
+      return;
+    }
+    var m = getMergedIotTelemetry(cfg);
+    var anyOnline = m.onlineCount > 0;
+    btn.setAttribute('data-paired', 'true');
+    if (dot) {
+      dot.hidden = false;
+      dot.className = 'iot-hdr-dot ' + (anyOnline ? 'on' : 'off');
+    }
+    if (lbl) {
+      if (cfg.activeIotId && cfg.activeIotId !== 'ALL') lbl.textContent = cfg.activeIotId;
+      else lbl.textContent = cfg.devices.length > 1 ? ('IoT (' + cfg.devices.length + ')') : cfg.devices[0].iotId;
+    }
+  }
+
+  function applyIotStatesAndRefresh(cfg) {
+    saveIotCacheMap();
+    syncIotHistoryToReadings(cfg);
+    syncIotHeaderBtn();
+    if ($('#iot-pair-modal') && !$('#iot-pair-modal').hidden) renderIotModalDevices();
+    if (S.tab === 'monitor') renderMonitor();
+    else {
+      var hasAlert = checkMonitorAlertState(groupReadingsBySensor());
+      if ($('#mon-dot')) $('#mon-dot').hidden = !hasAlert;
+    }
+  }
+
+  async function fetchIotState(showErrToast) {
+    var cfg = getIotConfig();
+    if (!cfg || !cfg.devices.length || iotFetching) return null;
+    var devId = getIotDeviceId();
+    if (!devId) return null;
+    iotFetching = true;
+    var anyErr = null;
+    try {
+      await Promise.all(cfg.devices.map(async function (d) {
+        var base = String(d.serverBase || DEFAULT_IOT_SERVER).replace(/\/+$/, '');
+        try {
+          var resp = await fetch(base + '/api/iot/state?deviceId=' + encodeURIComponent(devId) + '&iotId=' + encodeURIComponent(d.iotId) + '&t=' + Date.now());
+          var data = await resp.json().catch(function () { return {}; });
+          if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+          iotStatesById[d.iotId] = data;
+          if (data.name) d.name = data.name;
+          if (data.roleLabel) d.roleLabel = data.roleLabel;
+          if (Array.isArray(data.modules)) d.modules = data.modules;
+        } catch (err) {
+          anyErr = err;
+          if (iotStatesById[d.iotId]) iotStatesById[d.iotId].online = false;
+        }
+      }));
+      applyIotStatesAndRefresh(cfg);
+      if (showErrToast && anyErr) toast('IoT sync: ' + (anyErr.message || 'Some controllers offline'));
+      return iotStatesById;
+    } finally {
+      iotFetching = false;
+    }
+  }
+
+  async function sendIotCommand(target, payload) {
+    var cfg = getIotConfig();
+    if (!cfg || !cfg.devices.length) return null;
+    var targetDev = getActiveIotDevices(cfg)[0];
+    if (!targetDev) return null;
+    var base = String(targetDev.serverBase || DEFAULT_IOT_SERVER).replace(/\/+$/, '');
+    try {
+      var resp = await fetch(base + '/api/iot/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: getIotDeviceId(),
+          iotId: targetDev.iotId,
+          target: target,
+          payload: payload || {}
+        })
+      });
+      var data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) throw new Error(data.error || 'Command failed');
+      setTimeout(function () { fetchIotState(); }, 1800);
+      return data;
+    } catch (err) {
+      toast('Controller offline: ' + (err && err.message ? err.message : 'Cannot send command'));
+      return null;
+    }
+  }
+
+  function startIotPolling() {
+    if (iotPollTimer) return;
+    if (!getIotConfig()) return;
+    iotPollTimer = setInterval(function () {
+      if (S.tab === 'monitor' && !document.hidden && getIotConfig()) {
+        fetchIotState();
+      }
+    }, 8000);
+  }
+
+  function stopIotPolling() {
+    if (iotPollTimer) {
+      clearInterval(iotPollTimer);
+      iotPollTimer = null;
+    }
+  }
+
+  function renderIotModalDevices() {
+    var sec = $('#iot-devices-section');
+    var listEl = $('#iot-devices-list');
+    var addLbl = $('#iot-add-lbl');
+    if (!sec || !listEl) return;
+    var cfg = getIotConfig();
+    if (!cfg || !cfg.devices.length) {
+      sec.hidden = true;
+      listEl.innerHTML = '';
+      if (addLbl) addLbl.textContent = 'Connect ESP32 Controller';
+      return;
+    }
+    sec.hidden = false;
+    if (addLbl) addLbl.textContent = 'Add Another Controller';
+    var rows = [];
+
+    if (cfg.devices.length > 1) {
+      var isAll = !cfg.activeIotId || cfg.activeIotId === 'ALL';
+      rows.push(
+        '<div class="iot-dev-row" aria-current="' + (isAll ? 'true' : 'false') + '">' +
+          '<div class="iot-dev-main">' +
+            '<div class="iot-dev-title">All Combined (' + cfg.devices.length + ')</div>' +
+            '<div class="iot-dev-sub">Merges sensors from all paired ESP32 controllers</div>' +
+          '</div>' +
+          '<div class="iot-dev-actions">' +
+            '<button type="button" class="btn small' + (isAll ? ' primary' : '') + '" data-iot-select="ALL">' + (isAll ? 'Active' : 'Use') + '</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    cfg.devices.forEach(function (d) {
+      var st = iotStatesById[d.iotId];
+      var online = !!(st && st.online);
+      var isSel = (cfg.devices.length === 1) || (cfg.activeIotId === d.iotId);
+      var t = st && st.telemetry ? st.telemetry : null;
+      var parts = [];
+      if (t && typeof t.temp === 'number') parts.push(t.temp + '°C');
+      if (t && typeof t.flow_lph === 'number') parts.push(t.flow_lph + ' L/h');
+      if (t && typeof t.ph === 'number') parts.push('pH ' + t.ph);
+      var subText = (online ? 'Online' : 'Offline') +
+        (parts.length ? (' · ' + parts.join(' · ')) : '') +
+        (st && st.lastSeenAt ? (' · ' + fmtAgo(Date.parse(st.lastSeenAt))) : '');
+
+      rows.push(
+        '<div class="iot-dev-row" aria-current="' + (isSel && cfg.activeIotId !== 'ALL' ? 'true' : 'false') + '">' +
+          '<div class="iot-dev-main">' +
+            '<div class="iot-dev-title">' +
+              '<span style="width:8px;height:8px;border-radius:50%;background:' + (online ? '#10b981' : '#f59e0b') + ';display:inline-block"></span>' +
+              dashEsc(d.iotId) + (d.name && d.name !== d.iotId ? (' · ' + dashEsc(d.name)) : '') + (d.roleLabel ? (' · ' + dashEsc(d.roleLabel)) : '') +
+            '</div>' +
+            '<div class="iot-dev-sub">' + dashEsc(subText) + '</div>' +
+          '</div>' +
+          '<div class="iot-dev-actions">' +
+            (cfg.devices.length > 1 ? '<button type="button" class="btn small' + (isSel ? ' primary' : '') + '" data-iot-select="' + dashEsc(d.iotId) + '">' + (isSel ? 'Active' : 'View') + '</button>' : '') +
+            '<button type="button" class="btn small danger ghost" data-iot-unpair="' + dashEsc(d.iotId) + '">Unpair</button>' +
+          '</div>' +
+        '</div>'
+      );
+    });
+
+    listEl.innerHTML = rows.join('');
+
+    listEl.querySelectorAll('button[data-iot-select]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var c = getIotConfig();
+        if (!c) return;
+        c.activeIotId = b.getAttribute('data-iot-select') || 'ALL';
+        saveIotConfig(c);
+        applyIotStatesAndRefresh(c);
+      });
+    });
+
+    listEl.querySelectorAll('button[data-iot-unpair]').forEach(function (b) {
+      b.addEventListener('click', async function () {
+        var targetId = b.getAttribute('data-iot-unpair');
+        var c = getIotConfig();
+        if (!c || !targetId) return;
+        var item = c.devices.find(function (x) { return x.iotId === targetId; });
+        if (item) {
+          var base = String(item.serverBase || DEFAULT_IOT_SERVER).replace(/\/+$/, '');
+          try {
+            await fetch(base + '/api/iot/unpair', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ deviceId: getIotDeviceId(), iotId: targetId })
+            });
+          } catch (e) {}
+        }
+        c.devices = c.devices.filter(function (x) { return x.iotId !== targetId; });
+        delete iotStatesById[targetId];
+        if (!c.devices.length) {
+          try { localStorage.removeItem(IOT_CFG_KEY); localStorage.removeItem(IOT_CACHE_KEY); } catch (e) {}
+          stopIotPolling();
+        } else {
+          if (c.activeIotId === targetId) c.activeIotId = c.devices.length > 1 ? 'ALL' : c.devices[0].iotId;
+          saveIotConfig(c);
+        }
+        applyIotStatesAndRefresh(getIotConfig());
+        toast('Unpaired ' + targetId);
+      });
+    });
+  }
+
+  function suggestNextIotId(cfg) {
+    if (!cfg || !cfg.devices || !cfg.devices.length) return 'IOT-1001';
+    var maxN = 1000;
+    cfg.devices.forEach(function (d) {
+      var m = String(d.iotId || '').match(/(d+)$/);
+      if (m) maxN = Math.max(maxN, parseInt(m[1], 10) || 1000);
+    });
+    return 'IOT-' + (maxN + 1);
+  }
+
+  function openIotPairModal() {
+    var modal = $('#iot-pair-modal');
+    if (!modal) return;
+    var cfg = getIotConfig();
+    if ($('#iot-id-input')) $('#iot-id-input').value = suggestNextIotId(cfg);
+    if ($('#iot-pin-input')) $('#iot-pin-input').value = '';
+    if ($('#iot-url-input')) {
+      var lastUrl = (cfg && cfg.devices.length) ? cfg.devices[cfg.devices.length - 1].serverBase : DEFAULT_IOT_SERVER;
+      $('#iot-url-input').value = lastUrl || DEFAULT_IOT_SERVER;
+    }
+    if ($('#iot-pair-err')) $('#iot-pair-err').hidden = true;
+    renderIotModalDevices();
+    modal.hidden = false;
+  }
+
   function renderMonitorMeters(all, locs) {
     var container = $('#monitor-meters-grid');
     if (!container) return;
     container.innerHTML = '';
 
-    // Pick latest reading for primary sensors or fallback to realistic aquaculture dummies
+    var iotCfg = getIotConfig();
+    var merged = iotCfg ? getMergedIotTelemetry(iotCfg) : null;
+
     var latestTemp = null, latestPh = null;
     if (locs && locs.length) {
       var pts = all[locs[0]];
@@ -2820,92 +3177,105 @@
         if (last.ph !== null) latestPh = last.ph;
       }
     }
-    // If not in database or dummy requested, fallback to live dummy stream values
-    var liveLast = (typeof liveTelemetryStream !== 'undefined' && liveTelemetryStream.points.length)
+
+    var liveLast = (!iotCfg && typeof liveTelemetryStream !== 'undefined' && liveTelemetryStream.points.length)
       ? liveTelemetryStream.points[liveTelemetryStream.points.length - 1]
       : null;
-    var valTemp = latestTemp !== null ? latestTemp : (liveLast ? liveLast.temp : 28.5);
-    var valPh = latestPh !== null ? latestPh : (liveLast ? liveLast.ph : 7.85);
 
-    // Additional aquaculture parameters with realistic dummy readings
+    var valTemp = iotCfg ? merged.vals.temp : (latestTemp !== null ? latestTemp : (liveLast ? liveLast.temp : 28.5));
+    var valPh = iotCfg ? merged.vals.ph : (latestPh !== null ? latestPh : (liveLast ? liveLast.ph : 7.85));
+    var valDo = iotCfg ? merged.vals.do : (liveTelemetryStream ? liveTelemetryStream.doVal : 6.4);
+    var valSal = iotCfg ? merged.vals.salinity : (liveTelemetryStream ? liveTelemetryStream.salinityVal : 24.5);
+    var valNh3 = iotCfg ? merged.vals.nh3 : (liveTelemetryStream ? liveTelemetryStream.ammoniaVal : 0.08);
+    var valFlow = iotCfg ? merged.vals.flow_lph : (liveTelemetryStream ? liveTelemetryStream.flowVal : 1450);
+
+    var tMin = S.settings.temp_min || 26, tMax = S.settings.temp_max || 32;
+    var pMin = S.settings.ph_min || 7.5, pMax = S.settings.ph_max || 8.5;
+
     var meters = [
       {
         title: 'Water Temp',
         icon: '🌡️',
         val: valTemp,
+        src: iotCfg ? merged.srcs.temp : '',
         unit: '°C',
         min: 15,
         max: 40,
-        safeMin: S.settings.temp_min || 26,
-        safeMax: S.settings.temp_max || 32,
+        safeMin: tMin,
+        safeMax: tMax,
         color: '#0284c7',
-        status: (valTemp >= (S.settings.temp_min || 26) && valTemp <= (S.settings.temp_max || 32)) ? 'Optimal' : (valTemp < 24 || valTemp > 34 ? 'Critical' : 'Attention'),
-        statusClass: (valTemp >= (S.settings.temp_min || 26) && valTemp <= (S.settings.temp_max || 32)) ? 'good' : 'warn'
+        status: valTemp === null ? 'Not Connected' : ((valTemp >= tMin && valTemp <= tMax) ? 'Optimal' : (valTemp < 24 || valTemp > 34 ? 'Critical' : 'Attention')),
+        statusClass: valTemp === null ? 'off' : ((valTemp >= tMin && valTemp <= tMax) ? 'good' : 'warn')
       },
       {
         title: 'Water pH',
         icon: '🧪',
         val: valPh,
+        src: iotCfg ? merged.srcs.ph : '',
         unit: 'pH',
         min: 5.0,
         max: 10.0,
-        safeMin: S.settings.ph_min || 7.5,
-        safeMax: S.settings.ph_max || 8.5,
+        safeMin: pMin,
+        safeMax: pMax,
         color: '#10b981',
-        status: (valPh >= (S.settings.ph_min || 7.5) && valPh <= (S.settings.ph_max || 8.5)) ? 'Balanced' : 'Out of range',
-        statusClass: (valPh >= (S.settings.ph_min || 7.5) && valPh <= (S.settings.ph_max || 8.5)) ? 'good' : 'alert'
+        status: valPh === null ? 'Not Connected' : ((valPh >= pMin && valPh <= pMax) ? 'Balanced' : 'Out of range'),
+        statusClass: valPh === null ? 'off' : ((valPh >= pMin && valPh <= pMax) ? 'good' : 'alert')
       },
       {
         title: 'Dissolved Oxygen',
         icon: '🫧',
-        val: liveTelemetryStream ? liveTelemetryStream.doVal : 6.4,
+        val: valDo,
+        src: iotCfg ? merged.srcs.do : '',
         unit: 'mg/L',
         min: 0,
         max: 12,
         safeMin: 5.0,
         safeMax: 9.0,
         color: '#3b82f6',
-        status: 'Healthy (DO > 5.0)',
-        statusClass: 'good'
+        status: valDo === null ? 'Not Connected' : (valDo >= 5.0 ? 'Healthy (DO > 5.0)' : 'Low Oxygen'),
+        statusClass: valDo === null ? 'off' : (valDo >= 5.0 ? 'good' : 'alert')
       },
       {
         title: 'Salinity',
         icon: '🧂',
-        val: liveTelemetryStream ? liveTelemetryStream.salinityVal : 24.5,
+        val: valSal,
+        src: iotCfg ? merged.srcs.salinity : '',
         unit: 'ppt',
         min: 0,
         max: 40,
         safeMin: 18,
         safeMax: 30,
         color: '#8b5cf6',
-        status: 'Optimal Brackish',
-        statusClass: 'good'
+        status: valSal === null ? 'Not Connected' : ((valSal >= 18 && valSal <= 30) ? 'Optimal Brackish' : 'Attention'),
+        statusClass: valSal === null ? 'off' : ((valSal >= 18 && valSal <= 30) ? 'good' : 'warn')
       },
       {
         title: 'Ammonia (NH₃)',
         icon: '⚠️',
-        val: liveTelemetryStream ? liveTelemetryStream.ammoniaVal : 0.08,
+        val: valNh3,
+        src: iotCfg ? merged.srcs.nh3 : '',
         unit: 'mg/L',
         min: 0,
         max: 1.0,
         safeMin: 0,
         safeMax: 0.2,
         color: '#10b981',
-        status: 'Safe Level',
-        statusClass: 'good'
+        status: valNh3 === null ? 'Not Connected' : (valNh3 <= 0.2 ? 'Safe Level' : 'High NH₃'),
+        statusClass: valNh3 === null ? 'off' : (valNh3 <= 0.2 ? 'good' : 'alert')
       },
       {
         title: 'Water Circulation',
         icon: '🌊',
-        val: liveTelemetryStream ? liveTelemetryStream.flowVal : 1450,
+        val: valFlow,
+        src: iotCfg ? merged.srcs.flow_lph : '',
         unit: 'L/h',
-        min: 500,
+        min: 0,
         max: 2500,
         safeMin: 1200,
         safeMax: 2000,
         color: '#06b6d4',
-        status: 'Normal Flow',
-        statusClass: 'good'
+        status: valFlow === null ? 'Not Connected' : ((valFlow >= 1200 && valFlow <= 2000) ? 'Normal Flow' : (valFlow < 600 ? 'Low Flow' : 'Check Flow')),
+        statusClass: valFlow === null ? 'off' : ((valFlow >= 1200 && valFlow <= 2000) ? 'good' : 'warn')
       }
     ];
 
@@ -2913,20 +3283,24 @@
       var card = document.createElement('div');
       card.className = 'meter-card';
 
-      var formattedVal = typeof m.val === 'number' ? (m.val % 1 === 0 ? m.val : m.val.toFixed(m.val < 1 ? 2 : 1)) : m.val;
+      var hasVal = typeof m.val === 'number' && !isNaN(m.val);
+      var formattedVal = hasVal ? (m.val % 1 === 0 ? m.val : m.val.toFixed(m.val < 1 ? 2 : 1)) : '–';
+      var svgVal = hasVal ? m.val : m.min;
+      var svgClr = hasVal ? m.color : '#94a3b8';
 
-      card.innerHTML = 
+      card.innerHTML =
         '<div class="meter-title">' + m.icon + ' ' + m.title + '</div>' +
         '<div class="meter-sub">Range ' + m.safeMin + '–' + m.safeMax + ' ' + (m.unit || '') + '</div>' +
         '<div class="gauge-svg-wrap">' +
-          buildGaugeSvg(m.val, m.min, m.max, m.safeMin, m.safeMax, m.color) +
+          buildGaugeSvg(svgVal, m.min, m.max, m.safeMin, m.safeMax, svgClr) +
         '</div>' +
         '<div class="gauge-bounds">' +
           '<span>' + m.min + '</span>' +
           '<span>' + m.max + ' ' + m.unit + '</span>' +
         '</div>' +
-        '<div class="gauge-val-display">' + formattedVal + ' <small>' + m.unit + '</small></div>' +
-        '<div class="gauge-status ' + m.statusClass + '">' + m.status + '</div>';
+        '<div class="gauge-val-display">' + formattedVal + (hasVal ? ' <small>' + m.unit + '</small>' : '') + '</div>' +
+        '<div class="gauge-status ' + m.statusClass + '">' + m.status + '</div>' +
+        (m.src ? '<span class="meter-src-tag">' + dashEsc(m.src) + '</span>' : '');
 
       container.appendChild(card);
     });
@@ -2988,7 +3362,42 @@
   }
 
   function renderMonitor() {
-    initLiveTelemetryStream();
+    var iotCfg = getIotConfig();
+    if (!iotCfg) {
+      initLiveTelemetryStream();
+    } else if (liveTelemetryStream.timer) {
+      clearInterval(liveTelemetryStream.timer);
+      liveTelemetryStream.timer = null;
+      liveTelemetryStream.initialized = false;
+    }
+
+    syncIotHeaderBtn();
+    var csBanner = $('#mon-cs-banner');
+    var sampleBadge = $('#mon-sample-badge');
+    var masterPill = $('#ctrl-master-status');
+    if (iotCfg) {
+      if (csBanner) csBanner.hidden = true;
+      var merged = getMergedIotTelemetry(iotCfg);
+      var online = merged.onlineCount > 0;
+      if (sampleBadge) {
+        sampleBadge.className = 'meters-badge' + (online ? '' : ' mon-sample-badge');
+        sampleBadge.innerHTML = online ? '<span class="live-dot"></span> LIVE TELEMETRY' : 'CACHED / OFFLINE';
+      }
+      if (masterPill) {
+        masterPill.className = 'control-status-pill ' + (online ? 'active' : 'mon-sample-pill');
+        masterPill.textContent = online ? ('ESP32 Connected (' + merged.onlineCount + '/' + merged.totalCount + ')') : 'Controller Offline';
+      }
+    } else {
+      if (csBanner) csBanner.hidden = false;
+      if (sampleBadge) {
+        sampleBadge.className = 'meters-badge mon-sample-badge';
+        sampleBadge.textContent = 'SAMPLE PREVIEW';
+      }
+      if (masterPill) {
+        masterPill.className = 'control-status-pill mon-sample-pill';
+        masterPill.textContent = 'Sample Preview';
+      }
+    }
     var all = groupReadingsBySensor();
     var locs = Object.keys(all).sort();
 
@@ -3261,6 +3670,7 @@
     if (flowToggle) {
       flowToggle.addEventListener('change', function () {
         syncFlowUI();
+        if (getIotConfig()) sendIotCommand('flow', { on: flowToggle.checked, level: currentFlowLevel });
         toast(flowToggle.checked ? 'Water circulation pump started (' + currentFlowLevel + ')' : 'Water circulation pump stopped');
       });
     }
@@ -3269,6 +3679,7 @@
         currentFlowLevel = btn.getAttribute('data-flow') || 'Medium';
         if (flowToggle && !flowToggle.checked) flowToggle.checked = true;
         syncFlowUI();
+        if (getIotConfig()) sendIotCommand('flow', { on: true, level: currentFlowLevel });
         toast('Water flow set to ' + currentFlowLevel);
       });
     });
@@ -3355,6 +3766,7 @@
     if (airToggle) {
       airToggle.addEventListener('change', function () {
         syncAirUI();
+        if (getIotConfig()) sendIotCommand('air', { on: airToggle.checked, mode: currentAirMode });
         toast(airToggle.checked ? 'Aeration enabled (' + currentAirMode + ')' : 'Aeration turned off');
       });
     }
@@ -3363,6 +3775,7 @@
         currentAirMode = btn.getAttribute('data-mode') || 'Standard';
         if (airToggle && !airToggle.checked) airToggle.checked = true;
         syncAirUI();
+        if (getIotConfig()) sendIotCommand('air', { on: true, mode: currentAirMode });
         toast('Aeration mode: ' + currentAirMode);
       });
     });
@@ -3385,6 +3798,7 @@
       btn.addEventListener('click', function () {
         currentWaterLevel = btn.getAttribute('data-level') || 'Medium';
         syncLevelUI();
+        if (getIotConfig()) sendIotCommand('level', { level: currentWaterLevel });
         toast('Crab box water level set to ' + currentWaterLevel);
       });
     });
@@ -4901,12 +5315,19 @@
       btnParams.hidden = (S.tab !== 'dashboard' && S.tab !== 'parameters');
       btnParams.setAttribute('aria-pressed', S.tab === 'parameters' ? 'true' : 'false');
     }
+    syncIotHeaderBtn();
 
     if (S.tab === 'dashboard') renderDashboard();
     else if (S.tab === 'boxes') renderBoxesGrid();
     else if (S.tab === 'inventory') renderInventoryTable();
     else if (S.tab === 'harvest') renderHarvestTable();
-    else if (S.tab === 'monitor') renderMonitor();
+    else if (S.tab === 'monitor') {
+      renderMonitor();
+      if (getIotConfig()) {
+        fetchIotState();
+        startIotPolling();
+      }
+    }
     else if (S.tab === 'info') {
       // WhatsApp-style jump: open directly to unread Personal DM if only DMs are unread, else Community
       if (chatUnreadState.dmTotal > 0 && chatUnreadState.comm === 0) {
@@ -4939,6 +5360,9 @@
       if (!getChatNickname()) openChatNickModal();
     }
     else if (S.tab === 'parameters') renderParameters();
+    if (S.tab !== 'monitor') {
+      stopIotPolling();
+    }
     if (S.tab !== 'info') {
       stopChatPolling();
       resetChatUnreadAnchors();
@@ -5299,6 +5723,62 @@
     });
 
     // Monitor View
+    if ($('#btn-iot-hdr')) $('#btn-iot-hdr').addEventListener('click', openIotPairModal);
+    if ($('#iot-modal-refresh')) $('#iot-modal-refresh').addEventListener('click', function () { fetchIotState(true); });
+    if ($('#iot-pair-cancel')) $('#iot-pair-cancel').addEventListener('click', function () { $('#iot-pair-modal').hidden = true; });
+    if ($('#iot-pair-form')) {
+      $('#iot-pair-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var iotId = ($('#iot-id-input') ? $('#iot-id-input').value : '').trim().toUpperCase();
+        var pin = ($('#iot-pin-input') ? $('#iot-pin-input').value : '').trim();
+        var urlBase = ($('#iot-url-input') ? $('#iot-url-input').value : '').trim() || DEFAULT_IOT_SERVER;
+        urlBase = urlBase.replace(/\/+$/, '');
+        var errEl = $('#iot-pair-err');
+        var saveBtn = $('#iot-pair-save');
+        if (!iotId || !pin) {
+          if (errEl) { errEl.textContent = 'Enter both Controller ID and Pairing PIN.'; errEl.hidden = false; }
+          return;
+        }
+        if (errEl) errEl.hidden = true;
+        if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Connecting...'; }
+        try {
+          var resp = await fetch(urlBase + '/api/iot/pair', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ deviceId: getIotDeviceId(), iotId: iotId, pairPin: pin })
+          });
+          var data = await resp.json().catch(function () { return {}; });
+          if (!resp.ok) throw new Error(data.error || ('Failed (' + resp.status + ')'));
+
+          var cfg = getIotConfig() || { devices: [], activeIotId: 'ALL' };
+          var resId = data.iotId || iotId;
+          var existingIdx = cfg.devices.findIndex(function (x) { return x.iotId === resId; });
+          var item = { iotId: resId, serverBase: urlBase, name: data.name || resId, roleLabel: data.roleLabel || '', modules: Array.isArray(data.modules) ? data.modules : [] };
+          if (existingIdx >= 0) cfg.devices[existingIdx] = item;
+          else cfg.devices.push(item);
+          if (!cfg.activeIotId) cfg.activeIotId = 'ALL';
+          saveIotConfig(cfg);
+          iotStatesById[resId] = data;
+          applyIotStatesAndRefresh(cfg);
+          if ($('#iot-id-input')) $('#iot-id-input').value = suggestNextIotId(cfg);
+          if ($('#iot-pin-input')) $('#iot-pin-input').value = '';
+          startIotPolling();
+          toast('Connected to ' + resId);
+        } catch (err) {
+          if (errEl) { errEl.textContent = err && err.message ? err.message : 'Could not connect'; errEl.hidden = false; }
+        } finally {
+          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Connect'; }
+        }
+      });
+    }
+    var bootIotCfg = getIotConfig();
+    if (bootIotCfg) {
+      var cachedMap = loadIotCache();
+      Object.keys(cachedMap).forEach(function (k) {
+        if (cachedMap[k]) { cachedMap[k].online = false; iotStatesById[k] = cachedMap[k]; }
+      });
+      fetchIotState();
+    }
     if ($('#btn-add-reading')) $('#btn-add-reading').addEventListener('click', openReadingModal);
     if ($('#r-cancel')) $('#r-cancel').addEventListener('click', function () { $('#reading-modal').hidden = true; });
     if ($('#r-save')) $('#r-save').addEventListener('click', saveReading);
@@ -5895,6 +6375,7 @@
       enforceLicenseGate();
       runUpdateCheck();
       window.CrabApi.checkConnection();
+      if (getIotConfig()) fetchIotState();
     }, 60000);
   }
 
