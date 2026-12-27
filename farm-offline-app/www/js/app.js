@@ -2906,7 +2906,7 @@
       st.history.forEach(function (pt, idx) {
         iotPts.push({
           id: 'iot-' + d.iotId + '-' + idx,
-          source: (pt.source || d.name || d.iotId) + ' (' + d.iotId + ')',
+          source: (d.name || pt.source || d.iotId) + ' (' + d.iotId + ')',
           time: pt.time || new Date(pt.ts || Date.now()).toISOString(),
           temp: pt.temp,
           ph: pt.ph,
@@ -2963,6 +2963,7 @@
     if (!devId) return null;
     iotFetching = true;
     var anyErr = null;
+    var cfgDirty = false;
     try {
       await Promise.all(cfg.devices.map(async function (d) {
         var base = String(d.serverBase || DEFAULT_IOT_SERVER).replace(/\/+$/, '');
@@ -2971,14 +2972,18 @@
           var data = await resp.json().catch(function () { return {}; });
           if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
           iotStatesById[d.iotId] = data;
-          if (data.name) d.name = data.name;
-          if (data.roleLabel) d.roleLabel = data.roleLabel;
-          if (Array.isArray(data.modules)) d.modules = data.modules;
+          if (data.name && d.name !== data.name) { d.name = data.name; cfgDirty = true; }
+          if (data.roleLabel !== undefined && d.roleLabel !== data.roleLabel) { d.roleLabel = data.roleLabel; cfgDirty = true; }
+          if (Array.isArray(data.modules) && JSON.stringify(d.modules || []) !== JSON.stringify(data.modules)) {
+            d.modules = data.modules;
+            cfgDirty = true;
+          }
         } catch (err) {
           anyErr = err;
           if (iotStatesById[d.iotId]) iotStatesById[d.iotId].online = false;
         }
       }));
+      if (cfgDirty) saveIotConfig(cfg);
       applyIotStatesAndRefresh(cfg);
       if (showErrToast && anyErr) toast('IoT sync: ' + (anyErr.message || 'Some controllers offline'));
       return iotStatesById;
@@ -3080,7 +3085,9 @@
           '<div class="iot-dev-main">' +
             '<div class="iot-dev-title">' +
               '<span style="width:8px;height:8px;border-radius:50%;background:' + (online ? '#10b981' : '#f59e0b') + ';display:inline-block"></span>' +
-              dashEsc(d.iotId) + (d.name && d.name !== d.iotId ? (' · ' + dashEsc(d.name)) : '') + (d.roleLabel ? (' · ' + dashEsc(d.roleLabel)) : '') +
+              dashEsc(d.iotId) +
+              (d.name && d.name !== d.iotId ? (' · ' + dashEsc(d.name)) : '') +
+              (d.roleLabel && d.roleLabel !== d.name ? (' · ' + dashEsc(d.roleLabel)) : '') +
             '</div>' +
             '<div class="iot-dev-sub">' + dashEsc(subText) + '</div>' +
           '</div>' +
