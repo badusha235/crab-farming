@@ -33,6 +33,8 @@
     deadLogs: [],    // permanent dead crab history
     readings: [],    // monitor readings
     dashRange: 'all',// Dashboard period filter: 7d, 30d, 6m, all
+    dashRevZoom: 1,  // Revenue chart zoom factor (1, 1.5, 2, 3)
+    dashRevSel: null,// Selected bucket key on Revenue chart
     settings: { farm_name: 'Vertical Crab Farm Kochi', box_count: 40, box_format: '', box_format_mode: 'same_prefix', box_group_size: 50, temp_min: 26, temp_max: 32, ph_min: 7.5, ph_max: 8.5 },
     species: DEFAULT_SPECIES.slice(),
     tab: 'boxes',    // Open on Boxes!
@@ -49,7 +51,14 @@
     hEditId: null,
     hDelArmed: false,
     hSel: {},
+    hItemState: {},
+    hSizePricing: {},
+    hRejTouched: false,
     hWTouched: false,
+    hBoxQuery: '',
+    hBoxFilter: 'all',
+    hViewMode: 'auto',
+    hFocusedKey: null,
     hFiles: [],
     hUploaded: [],
     saving: false,
@@ -236,6 +245,149 @@
     });
   }
 
+  function normPartyName(raw) {
+    return String(raw || '').trim().replace(/\s+/g, ' ');
+  }
+
+  function pickBetterPartyCase(existingName, candidateName) {
+    if (!existingName) return candidateName;
+    if (!candidateName) return existingName;
+    var exUpper = existingName !== existingName.toLowerCase();
+    var caUpper = candidateName !== candidateName.toLowerCase();
+    if (!exUpper && caUpper) return candidateName;
+    return existingName;
+  }
+
+  function closeAllPartyDropdowns(exceptMenu) {
+    document.querySelectorAll('.party-dd').forEach(function (dd) {
+      var m = dd.querySelector('.party-dd-menu');
+      var t = dd.querySelector('.party-dd-toggle');
+      if (m && m !== exceptMenu) m.hidden = true;
+      if (t && m !== exceptMenu) t.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function collectPartyHistory(kind) {
+    var byKey = {};
+    function add(rawName, incrementCount) {
+      var clean = normPartyName(rawName);
+      if (!clean) return;
+      var k = clean.toLowerCase();
+      if (!byKey[k]) byKey[k] = { key: k, name: clean, count: 0 };
+      else byKey[k].name = pickBetterPartyCase(byKey[k].name, clean);
+      if (incrementCount) byKey[k].count += 1;
+    }
+
+    if (kind === 'buyer') {
+      var bh = (S.settings && Array.isArray(S.settings.buyer_history)) ? S.settings.buyer_history : [];
+      bh.forEach(function (n) { add(n, false); });
+      (S.harvests || []).forEach(function (h) { add(h && h.buyer, true); });
+    } else {
+      var sh = (S.settings && Array.isArray(S.settings.seller_history)) ? S.settings.seller_history : [];
+      sh.forEach(function (n) { add(n, false); });
+      (S.deliveries || []).forEach(function (d) { add(d && d.seller, true); });
+      (S.inventory || []).forEach(function (c) { add(c && c.seller, false); });
+    }
+
+    return Object.keys(byKey).map(function (k) { return byKey[k]; }).sort(function (a, b) {
+      return (b.count - a.count) || a.name.localeCompare(b.name);
+    });
+  }
+
+  function setupPartyAutocomplete(inputEl, toggleBtn, menuEl, kind) {
+    if (!inputEl || !menuEl || inputEl._partyBound) return;
+    inputEl._partyBound = true;
+    var emptyLabel = kind === 'buyer' ? 'No saved buyers yet' : 'No saved sellers yet';
+    var unitLabel = kind === 'buyer' ? 'lot' : 'delivery';
+    var unitPlural = kind === 'buyer' ? 'lots' : 'deliveries';
+
+    function renderMenu(showAll) {
+      var q = showAll ? '' : normPartyName(inputEl.value).toLowerCase();
+      var all = collectPartyHistory(kind);
+      var matches = q ? all.filter(function (it) { return it.key.indexOf(q) !== -1; }) : all;
+      menuEl.textContent = '';
+
+      if (!matches.length) {
+        if (!showAll && all.length > 0 && q) {
+          var hint = document.createElement('div');
+          hint.className = 'party-dd-empty';
+          hint.textContent = 'New ' + kind + ': "' + normPartyName(inputEl.value) + '"';
+          menuEl.appendChild(hint);
+        } else {
+          var em = document.createElement('div');
+          em.className = 'party-dd-empty';
+          em.textContent = emptyLabel;
+          menuEl.appendChild(em);
+        }
+        return matches.length;
+      }
+
+      matches.forEach(function (it) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'party-dd-item';
+        btn.setAttribute('role', 'option');
+
+        var nm = document.createElement('span');
+        nm.textContent = it.name;
+        btn.appendChild(nm);
+
+        if (it.count > 0) {
+          var meta = document.createElement('span');
+          meta.className = 'party-dd-meta';
+          meta.textContent = it.count + ' ' + (it.count === 1 ? unitLabel : unitPlural);
+          btn.appendChild(meta);
+        }
+
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          inputEl.value = it.name;
+          menuEl.hidden = true;
+          if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+          inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        menuEl.appendChild(btn);
+      });
+      return matches.length;
+    }
+
+    function openMenu(showAll) {
+      closeAllSizeDropdowns(null);
+      closeAllPartyDropdowns(menuEl);
+      renderMenu(showAll);
+      menuEl.hidden = false;
+      if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    inputEl.addEventListener('focus', function () {
+      var list = collectPartyHistory(kind);
+      if (list.length > 0) openMenu(false);
+    });
+
+    inputEl.addEventListener('input', function () {
+      var list = collectPartyHistory(kind);
+      if (list.length > 0 || !menuEl.hidden) openMenu(false);
+    });
+
+    inputEl.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var list = collectPartyHistory(kind);
+      if (list.length > 0) openMenu(false);
+    });
+
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (menuEl.hidden) {
+          openMenu(true);
+        } else {
+          menuEl.hidden = true;
+          toggleBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
+  }
+
   function ensureCustomSelectWrap(selectEl, existingWrap) {
     var wrap = existingWrap || selectEl._ddWrap;
     if (wrap) {
@@ -262,7 +414,6 @@
     var existingWrap = opts.wrapEl || selectEl._ddWrap;
     if (!existingWrap) {
       if (selectEl.id === 'f-size') existingWrap = $('#f-size-dd');
-      else if (selectEl.id === 'h-grade') existingWrap = $('#h-grade-dd');
     }
     var wrap = ensureCustomSelectWrap(selectEl, existingWrap);
     selectEl._ddWrap = wrap;
@@ -385,6 +536,7 @@
 
   document.addEventListener('click', function () {
     closeAllSizeDropdowns(null);
+    closeAllPartyDropdowns(null);
   });
 
   function setSizeSelectValue(sel, val) {
@@ -398,7 +550,6 @@
     }
     sel.value = v;
     if (sel.id === 'f-size') renderSizeDropdown(sel, $('#f-size-dd'));
-    else if (sel.id === 'h-grade') renderSizeDropdown(sel, $('#h-grade-dd'));
   }
 
   function maxBoxNum() {
@@ -962,6 +1113,51 @@
     d.size = $('#f-size').value;
   }
 
+  async function commitSaveBox(d, clearIfDead) {
+    if (S.saving) return;
+    S.saving = true;
+    $('#btn-save').disabled = true;
+
+    try {
+      var saved = await window.CrabApi.saveBox(d.box_no, d);
+      if (clearIfDead && d.status === 'dead') {
+        await window.CrabApi.deleteBox(d.box_no);
+        delete S.boxes[d.box_no];
+      } else {
+        S.boxes[d.box_no] = saved;
+      }
+      if (window.CrabApi.getDeadLogs) S.deadLogs = await window.CrabApi.getDeadLogs().catch(function () { return S.deadLogs; });
+      if ($('#dead-confirm-modal')) $('#dead-confirm-modal').hidden = true;
+      closeBoxSheet();
+      renderAll();
+      toast(clearIfDead && d.status === 'dead'
+        ? ('Box ' + fmtBoxNo(d.box_no) + ' cleared — mortality data saved')
+        : ('Box ' + fmtBoxNo(d.box_no) + ' saved'));
+    } catch (err) {
+      toast('Could not save box: ' + err.message);
+    } finally {
+      S.saving = false;
+      $('#btn-save').disabled = false;
+    }
+  }
+
+  function openDeadConfirmModal(d) {
+    var modal = $('#dead-confirm-modal');
+    if (!modal) { commitSaveBox(d, false); return; }
+    var curW = (d.weights && d.weights.length) ? Number(d.weights[d.weights.length - 1].weight_g) : Number(d.initial_weight_g || 0);
+    if ($('#dc-sub')) {
+      $('#dc-sub').textContent = 'You moved Box ' + fmtBoxNo(d.box_no) + ' to Dead. Do you want to clear/empty this box now while keeping the dead crab data permanently in Dashboard mortality history?';
+    }
+    if ($('#dc-meta')) {
+      var parts = ['<strong>Box ' + dashEsc(fmtBoxNo(d.box_no)) + '</strong>'];
+      if (d.batch_no) parts.push('Batch ' + dashEsc(d.batch_no));
+      if (curW > 0) parts.push(fmtKg(curW) + ' kg');
+      if (typeof d.cost === 'number') parts.push('Cost ' + dashEsc(fmtMoney(d.cost)));
+      $('#dc-meta').innerHTML = parts.join(' · ');
+    }
+    modal.hidden = false;
+  }
+
   async function saveBox() {
     if (S.saving) return;
     collectBoxInputs();
@@ -974,11 +1170,7 @@
     if (!d.stock_date) {
       toast('Pick the stocking date.'); $('#f-date').focus(); return;
     }
-    // Business rule: Harvest status needs a size!
-    if (d.status === 'harvest' && !d.size) {
-      toast('Crab size is required when status is Harvest.');
-      $('#f-size').focus(); return;
-    }
+    // Size is optional when marking Harvest (farmer can tag final export sizes in Harvest section)
 
     var usedMap = usedBatchNumbers(null, d.box_no);
     if (d.batch_no && usedMap[d.batch_no.toLowerCase()]) {
@@ -991,22 +1183,13 @@
       $('#f-cost').focus(); return;
     }
 
-    S.saving = true;
-    $('#btn-save').disabled = true;
-
-    try {
-      var saved = await window.CrabApi.saveBox(d.box_no, d);
-      S.boxes[d.box_no] = saved;
-      if (window.CrabApi.getDeadLogs) S.deadLogs = await window.CrabApi.getDeadLogs().catch(function () { return S.deadLogs; });
-      closeBoxSheet();
-      renderAll();
-      toast('Box ' + fmtBoxNo(d.box_no) + ' saved');
-    } catch (err) {
-      toast('Could not save box: ' + err.message);
-    } finally {
-      S.saving = false;
-      $('#btn-save').disabled = false;
+    var prevStatus = (S.boxes[d.box_no] && S.boxes[d.box_no].status) || '';
+    if (d.status === 'dead' && prevStatus !== 'dead' && $('#dead-confirm-modal')) {
+      openDeadConfirmModal(d);
+      return;
     }
+
+    await commitSaveBox(d, false);
   }
 
   async function deleteBox() {
@@ -1410,7 +1593,7 @@
           card.appendChild(head);
           card.appendChild(meta);
           card.addEventListener('click', function () {
-            openEditCrabModal(c);
+            openEditCrabModal(c.id);
           });
           group.appendChild(card);
         });
@@ -1731,7 +1914,7 @@
     renderReceiveCards();
 
     $('#receive-modal').hidden = false;
-    $('#rc-seller').focus();
+    closeAllPartyDropdowns(null);
   }
 
   async function saveReceiveCrabs() {
@@ -1777,10 +1960,8 @@
     $('#rc-save').disabled = true;
 
     try {
-      var res = await window.CrabApi.receiveCrabs(seller, rDate, species, crabsPayload);
-      if (res.delivery) S.deliveries.unshift(res.delivery);
-      if (res.crabs) S.inventory = res.crabs.concat(S.inventory);
-
+      await window.CrabApi.receiveCrabs(seller, rDate, species, crabsPayload);
+      await loadData();
       $('#receive-modal').hidden = true;
       renderAll();
       toast(crabsPayload.length + (crabsPayload.length === 1 ? ' crab' : ' crabs') + ' added to inventory');
@@ -1837,9 +2018,8 @@
     };
 
     try {
-      var updated = await window.CrabApi.updateInventoryCrab(c.id, patch);
-      var idx = S.inventory.findIndex(function (x) { return x.id === c.id; });
-      if (idx !== -1) S.inventory[idx] = updated;
+      await window.CrabApi.updateInventoryCrab(c.id, patch);
+      await loadData();
       $('#crab-modal').hidden = true;
       renderAll();
       toast('Crab saved');
@@ -1955,22 +2135,84 @@
   }
 
   /* ---------- 3. HARVEST TAB ---------- */
+  var HARVEST_SIZES = [
+    'Jumbo / XXL',
+    'Extra Large (XL)',
+    'Big / Large (L)',
+    'Medium (M)',
+    'Local / Small (GL)'
+  ];
+
+  function shortSizeCode(sz) {
+    var map = {
+      'Jumbo / XXL': 'XXL',
+      'Extra Large (XL)': 'XL',
+      'Big / Large (L)': 'L',
+      'Medium (M)': 'M',
+      'Local / Small (GL)': 'GL'
+    };
+    return map[sz] || sz || 'Ungraded';
+  }
+
+  function harvestLotHasPrice(h) {
+    if (!h) return false;
+    return (h.total_price !== null && h.total_price !== undefined) ||
+      (h.price_per_kg !== null && h.price_per_kg !== undefined);
+  }
+
+  function harvestLotRevenue(h) {
+    if (!h) return 0;
+    if (h.total_price !== null && h.total_price !== undefined) {
+      return Number(h.total_price) || 0;
+    }
+    var netG = Math.max(0, (h.total_weight_g || 0) - (h.rejected_weight_g || 0));
+    return h.price_per_kg ? (netG / 1000) * h.price_per_kg : 0;
+  }
+
+  function harvestEffectiveRate(h) {
+    if (!h) return null;
+    var netG = Math.max(0, (h.total_weight_g || 0) - (h.rejected_weight_g || 0));
+    if (h.accepted_total_price !== null && h.accepted_total_price !== undefined && netG > 0) {
+      return Number(h.accepted_total_price) / (netG / 1000);
+    }
+    if (h.total_price !== null && h.total_price !== undefined && netG > 0 && !(h.rejected_total_price > 0)) {
+      return Number(h.total_price) / (netG / 1000);
+    }
+    return (h.price_per_kg !== null && h.price_per_kg !== undefined) ? Number(h.price_per_kg) : null;
+  }
+
+  function formatHarvestSizeSummary(h) {
+    var items = (h && h.items) ? h.items : [];
+    if (!items.length) return (h && h.size) ? h.size : '';
+    var accItems = items.filter(function (i) { return !i.rejected && i.outcome !== 'rejected'; });
+    var target = accItems.length ? accItems : items;
+    var counts = {};
+    target.forEach(function (i) {
+      var sz = i.size || (h && h.size) || 'Ungraded';
+      counts[sz] = (counts[sz] || 0) + 1;
+    });
+    var keys = Object.keys(counts);
+    if (keys.length === 1 && !accItems.length) return keys[0];
+    if (keys.length === 1 && items.length === accItems.length) return keys[0];
+    return keys.map(function (k) { return counts[k] + ' ' + shortSizeCode(k); }).join(', ');
+  }
+
   function renderHarvestStats() {
     var list = S.harvests || [];
     var totalCrabs = 0, totalG = 0, totalRejCrabs = 0, totalRejG = 0, totalRev = 0, daySum = 0, dayCount = 0;
 
     list.forEach(function (h) {
       var items = h.items || [];
-      totalCrabs += items.length || 1;
-      var rejC = Number(h.rejected_count) || 0;
+      var lotBoxes = items.length || 1;
+      var rejC = Math.min(lotBoxes, Number(h.rejected_count) || 0);
+      var accC = Math.max(0, lotBoxes - rejC);
       var rejG = Number(h.rejected_weight_g) || 0;
       var netG = Math.max(0, (h.total_weight_g || 0) - rejG);
+      totalCrabs += accC;
       totalRejCrabs += rejC;
       totalRejG += rejG;
       totalG += netG;
-      if (h.price_per_kg) {
-        totalRev += (netG / 1000) * h.price_per_kg;
-      }
+      totalRev += harvestLotRevenue(h);
       items.forEach(function (i) {
         if (i.stock_date) {
           daySum += Math.max(0, dayDiff(i.stock_date, h.harvest_date));
@@ -2142,20 +2384,24 @@
         head.appendChild(left);
 
         var netG = Math.max(0, (h.total_weight_g || 0) - (h.rejected_weight_g || 0));
-        var rev = (h.price_per_kg !== null && h.price_per_kg !== undefined) ? (h.price_per_kg * (netG / 1000)) : null;
+        var hasPrice = harvestLotHasPrice(h);
+        var rev = harvestLotRevenue(h);
+        var szLabel = formatHarvestSizeSummary(h);
+        var rejC = Number(h.rejected_count) || 0;
+        var retC = Number(h.returned_count) || 0;
         var docCount = (h.files || []).length;
 
         var meta = document.createElement('div');
         meta.className = 'mc-meta';
         meta.innerHTML =
-          '<div><span class="mk">Revenue</span><span class="mv">' + (rev !== null && rev > 0 ? fmtMoney(rev) : '–') + '</span></div>' +
-          '<div><span class="mk">Buyer</span><span class="mv">' + (h.buyer ? String(h.buyer).replace(/</g, '&lt;') : '–') + '</span></div>' +
-          '<div><span class="mk">Documents</span><span class="mv">' + (docCount > 0 ? docCount + ' file' + (docCount > 1 ? 's' : '') : '–') + '</span></div>';
+          '<div><span class="mk">Revenue</span><span class="mv">' + (hasPrice ? fmtMoney(rev) : '<span class="h-pill h-pill-pending">Pending ₹</span>') + '</span></div>' +
+          '<div><span class="mk">Size &amp; Net</span><span class="mv">' + (szLabel ? dashEsc(szLabel) + ' · ' : '') + fmtKg(netG) + ' kg' + (rejC ? ' · ' + rejC + ' rej' : '') + (retC ? ' · ' + retC + ' ret' : '') + '</span></div>' +
+          '<div><span class="mk">Buyer</span><span class="mv">' + (h.buyer ? String(h.buyer).replace(/</g, '&lt;') : '–') + (docCount > 0 ? ' · ' + docCount + ' file' + (docCount > 1 ? 's' : '') : '') + '</span></div>';
 
         card.appendChild(head);
         card.appendChild(meta);
         card.addEventListener('click', function () {
-          openHarvestModal(h);
+          openHarvestModal(h.id);
         });
         hCardsHost.appendChild(card);
       });
@@ -2230,12 +2476,25 @@
 
       var rejCell = document.createElement('td');
       rejCell.className = 'r';
-      if (rejC || rejG) {
-        var rejPill = document.createElement('span');
-        rejPill.className = 'h-pill h-pill-rej';
-        rejPill.textContent = rejC ? rejC + ' (' + fmtKg(rejG) + ' kg)' : fmtKg(rejG) + ' kg';
-        if (h.rejection_reason) rejPill.title = h.rejection_reason;
-        rejCell.appendChild(rejPill);
+      var retC = Number(h.returned_count) || 0;
+      if (rejC || rejG || retC) {
+        if (rejC || rejG) {
+          var rejPill = document.createElement('span');
+          rejPill.className = 'h-pill h-pill-rej';
+          var rejTxt = rejC ? rejC + ' (' + fmtKg(rejG) + ' kg)' : fmtKg(rejG) + ' kg';
+          if (h.rejected_total_price > 0) rejTxt += ' · ' + fmtMoney(h.rejected_total_price);
+          rejPill.textContent = rejTxt;
+          if (h.rejection_reason) rejPill.title = h.rejection_reason;
+          rejCell.appendChild(rejPill);
+        }
+        if (retC) {
+          var retPill = document.createElement('span');
+          retPill.className = 'h-pill h-pill-ret';
+          retPill.style.marginLeft = (rejC || rejG) ? '4px' : '0';
+          retPill.textContent = retC + ' back';
+          retPill.title = 'Returned to growing boxes';
+          rejCell.appendChild(retPill);
+        }
       } else {
         rejCell.textContent = '–';
         rejCell.className = 'r muted';
@@ -2243,20 +2502,34 @@
       tr.appendChild(rejCell);
 
       var tdSize = document.createElement('td');
-      if (h.size) {
+      var szSummary = formatHarvestSizeSummary(h);
+      if (szSummary) {
         var szPill = document.createElement('span');
         szPill.className = 'h-pill h-pill-size';
-        szPill.textContent = h.size;
+        szPill.textContent = szSummary;
+        szPill.title = szSummary;
         tdSize.appendChild(szPill);
       } else {
         tdSize.textContent = '–';
       }
       tr.appendChild(tdSize);
 
-      tr.appendChild(td(h.price_per_kg ? '₹' + String(h.price_per_kg) : '–', 'r h-num'));
+      var effRate = harvestEffectiveRate(h);
+      tr.appendChild(td(effRate ? '₹' + String(Math.round(effRate)) : '–', 'r h-num'));
 
-      var rev = h.price_per_kg ? (netG / 1000) * h.price_per_kg : 0;
-      tr.appendChild(td(h.price_per_kg ? fmtMoney(rev) : '–', 'r h-rev'));
+      var hasPrice = harvestLotHasPrice(h);
+      var rev = harvestLotRevenue(h);
+      var tdRev = document.createElement('td');
+      tdRev.className = 'r h-rev';
+      if (hasPrice) {
+        tdRev.textContent = fmtMoney(rev);
+      } else {
+        var pendPill = document.createElement('span');
+        pendPill.className = 'h-pill h-pill-pending';
+        pendPill.textContent = 'Pending ₹';
+        tdRev.appendChild(pendPill);
+      }
+      tr.appendChild(tdRev);
       tr.appendChild(td(h.buyer || ''));
 
       var nFiles = h.files ? h.files.length : 0;
@@ -2290,7 +2563,8 @@
 
       body.appendChild(tr);
 
-      totCrabs += (h.items ? h.items.length : 1);
+      var lotBoxCount = h.items ? h.items.length : 1;
+      totCrabs += Math.max(0, lotBoxCount - Math.min(lotBoxCount, rejC));
       totG += netG;
       totRejC += rejC;
       totRejG += rejG;
@@ -2489,92 +2763,653 @@
     return out.sort(function (a, b) { return a.box_no - b.box_no; });
   }
 
-  function renderHarvestBoxPicker() {
-    var host = $('#h-boxes'); host.textContent = '';
+  function getEmptyBoxNumbers(alsoAllow) {
+    var total = (S.settings && S.settings.box_count) ? Number(S.settings.box_count) : 40;
+    var out = [];
+    for (var n = 1; n <= total; n++) {
+      if (!S.boxes[n] || n === alsoAllow) out.push(n);
+    }
+    return out;
+  }
+
+  function getActiveHarvestEntries() {
     var isEdit = !!S.hEditId;
-    var h = isEdit ? S.harvests.find(function (x) { return x.id === S.hEditId; }) : null;
-
-    $('#h-boxes-lbl').textContent = isEdit ? 'Boxes in this harvest' : 'Boxes in Harvest status';
-    $('#h-pick-actions').hidden = isEdit;
-
+    var out = [];
     if (isEdit) {
-      var items = (h && h.items) ? h.items : [];
-      if (!items.length) {
-        var em = document.createElement('div'); em.className = 'log-empty'; em.textContent = 'No boxes linked to this harvest';
-        host.appendChild(em); return;
-      }
-      items.forEach(function (it) {
-        var c = document.createElement('div'); c.className = 'pk static';
-        var a = document.createElement('b'); a.textContent = 'Box ' + fmtBoxNo(it.box_no);
-        var s = document.createElement('span'); s.textContent = (it.size || '') + ' · ' + fmtKg(it.final_weight_g) + ' kg';
-        c.appendChild(a); c.appendChild(s); host.appendChild(c);
+      var h = S.harvests.find(function (x) { return x.id === S.hEditId; });
+      ((h && h.items) || []).forEach(function (it) {
+        var key = String(it.id || it.box_no);
+        var st = S.hItemState[key] || {};
+        out.push({
+          key: key,
+          item_id: it.id,
+          box_no: it.box_no,
+          size: st.size || it.size || h.size || 'Ungraded',
+          weight_g: it.final_weight_g || it.initial_weight_g || 0,
+          outcome: st.outcome || (it.rejected ? 'rejected' : 'accepted'),
+          return_box_no: st.return_box_no || it.box_no
+        });
       });
+    } else {
+      getEligibleHarvestBoxes().forEach(function (b) {
+        if (!S.hSel[b.box_no]) return;
+        var key = String(b.box_no);
+        var st = S.hItemState[key] || {};
+        out.push({
+          key: key,
+          box_no: b.box_no,
+          size: st.size || b.size || 'Ungraded',
+          weight_g: deriveBox(b).cur || 0,
+          outcome: st.outcome || 'accepted',
+          return_box_no: b.box_no
+        });
+      });
+    }
+    return out;
+  }
+
+  function syncHarvestRejFromItems() {
+    if (S.hRejTouched) return;
+    var entries = getActiveHarvestEntries();
+    var rej = entries.filter(function (e) { return e.outcome === 'rejected'; });
+    $('#h-rej-count').value = rej.length ? String(rej.length) : '';
+    var sumRejG = 0;
+    rej.forEach(function (e) { sumRejG += (e.weight_g || 0); });
+    $('#h-rej-g').value = sumRejG > 0 ? toKg(sumRejG) : '';
+  }
+
+  function renderSizePricingRows() {
+    var host = $('#h-size-prices');
+    if (!host) return;
+    host.textContent = '';
+
+    var entries = getActiveHarvestEntries();
+    var accepted = entries.filter(function (e) { return e.outcome === 'accepted'; });
+    if (!accepted.length) {
+      var em = document.createElement('div');
+      em.className = 'muted';
+      em.style.fontSize = '13px';
+      em.textContent = entries.length ? 'No accepted crabs in this lot.' : 'Select boxes above to enter payment by size and weight.';
+      host.appendChild(em);
       return;
     }
 
-    var eligible = getEligibleHarvestBoxes();
-    if (!eligible.length) {
-      var em2 = document.createElement('div'); em2.className = 'log-empty';
-      em2.textContent = 'No boxes are currently in Harvest status. Set boxes to Harvest on the Boxes tab first.';
-      host.appendChild(em2); return;
-    }
+    var groups = {};
+    var sumBoxAccW = 0;
+    accepted.forEach(function (e) {
+      var sz = e.size || 'Ungraded';
+      if (!groups[sz]) groups[sz] = { size: sz, count: 0, boxWeightG: 0 };
+      groups[sz].count += 1;
+      groups[sz].boxWeightG += (e.weight_g || 0);
+      sumBoxAccW += (e.weight_g || 0);
+    });
 
-    eligible.forEach(function (b) {
-      var on = !!S.hSel[b.box_no];
-      var btn = document.createElement('button');
-      btn.type = 'button'; btn.className = 'pk';
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    var g = kgToG($('#h-g').value) || 0;
+    var rejG = kgToG($('#h-rej-g').value) || 0;
+    var netTargetG = Math.max(0, g - rejG);
+    var rejSize = $('#h-rej-size') ? $('#h-rej-size').value : '';
+    var manualRejC = S.hRejTouched ? (parseInt($('#h-rej-count').value, 10) || 0) : 0;
+    var manualRejG = S.hRejTouched ? rejG : 0;
 
-      var title = document.createElement('b');
-      title.textContent = (on ? '✓ ' : '') + 'Box ' + fmtBoxNo(b.box_no);
-      var sub = document.createElement('span');
-      sub.textContent = (b.size || 'No size') + ' · ' + fmtKg(deriveBox(b).cur) + ' kg';
+    var keys = Object.keys(groups);
+    var fixedWeightUsed = 0;
+    var propTotalBoxW = 0;
+    keys.forEach(function (sz) {
+      var isRejSz = !!(rejSize && rejSize === sz && (manualRejC > 0 || manualRejG > 0));
+      if (isRejSz && !S.hSizePricing[sz]) {
+        fixedWeightUsed += Math.max(0, groups[sz].boxWeightG - manualRejG);
+      } else if (S.hSizePricing[sz] && S.hSizePricing[sz].wtTouched) {
+        fixedWeightUsed += (S.hSizePricing[sz].weight_g || 0);
+      } else if (!isRejSz) {
+        propTotalBoxW += groups[sz].boxWeightG;
+      }
+    });
+    var remTargetG = Math.max(0, netTargetG - fixedWeightUsed);
 
-      btn.appendChild(title); btn.appendChild(sub);
-      btn.addEventListener('click', function () {
-        if (S.hSel[b.box_no]) delete S.hSel[b.box_no];
-        else S.hSel[b.box_no] = true;
-        renderHarvestBoxPicker();
-        syncHarvestWeightLive();
+    keys.forEach(function (sz) {
+      var grp = groups[sz];
+      var isRejTarget = !!(rejSize && rejSize === sz && (manualRejC > 0 || manualRejG > 0));
+      var dedC = isRejTarget ? Math.min(grp.count, manualRejC) : 0;
+      var effCount = Math.max(0, grp.count - dedC);
+
+      if (!S.hSizePricing[sz]) {
+        S.hSizePricing[sz] = { weight_g: grp.boxWeightG, total_price: null, wtTouched: false };
+      }
+      var sp = S.hSizePricing[sz];
+      if (!sp.wtTouched) {
+        if (isRejTarget) {
+          sp.weight_g = Math.max(0, grp.boxWeightG - manualRejG);
+        } else if (keys.length === 1 && netTargetG > 0) {
+          sp.weight_g = netTargetG;
+        } else if (remTargetG > 0 && propTotalBoxW > 0) {
+          sp.weight_g = Math.round((remTargetG * grp.boxWeightG) / propTotalBoxW);
+        } else {
+          sp.weight_g = grp.boxWeightG;
+        }
+      }
+
+      var card = document.createElement('div');
+      var szSlug = (sz === 'Ungraded') ? 'ungraded' : shortSizeCode(sz).toLowerCase().replace(/[^a-z0-9]/g, '');
+      card.className = 'h-sp-card h-sp-' + szSlug;
+
+      var head = document.createElement('div');
+      head.className = 'h-sp-head';
+
+      var cntText = dedC > 0
+        ? (effCount + ' accepted (' + dedC + ' rej)')
+        : (grp.count + (grp.count === 1 ? ' crab' : ' crabs'));
+      var title = document.createElement('div');
+      title.className = 'h-sp-title';
+      if (sz === 'Ungraded') {
+        title.innerHTML = '<span>Accepted crabs</span> <span class="h-sp-cnt">· ' + dashEsc(cntText) + '</span>';
+      } else {
+        title.innerHTML = '<span class="h-sp-badge">' + dashEsc(shortSizeCode(sz)) + '</span>' +
+          '<span>' + dashEsc(sz.split('/')[0].trim()) + '</span>' +
+          '<span class="h-sp-cnt">· ' + dashEsc(cntText) + '</span>';
+      }
+
+      var rateLbl = document.createElement('span');
+      rateLbl.className = 'h-sp-rate';
+      function updateRowRate() {
+        var wKg = (sp.weight_g || 0) / 1000;
+        if (sp.total_price !== null && sp.total_price !== undefined && wKg > 0) {
+          rateLbl.textContent = fmtMoney(sp.total_price / wKg) + '/kg';
+        } else {
+          rateLbl.textContent = '₹ required *';
+        }
+      }
+      updateRowRate();
+
+      head.appendChild(title);
+      head.appendChild(rateLbl);
+
+      var inputsWrap = document.createElement('div');
+      inputsWrap.className = 'h-sp-inputs';
+
+      var wtBox = document.createElement('div');
+      var wtLbl = document.createElement('label');
+      wtLbl.textContent = 'Weight (kg)';
+      var wtInp = document.createElement('input');
+      wtInp.type = 'number';
+      wtInp.inputMode = 'decimal';
+      wtInp.min = '0';
+      wtInp.step = '0.001';
+      wtInp.placeholder = '0.000';
+      wtInp.title = 'Weight (kg) for ' + sz;
+      wtInp.value = sp.weight_g > 0 ? toKg(sp.weight_g) : '';
+      wtBox.appendChild(wtLbl);
+      wtBox.appendChild(wtInp);
+
+      var prBox = document.createElement('div');
+      var prLbl = document.createElement('label');
+      prLbl.textContent = 'Total price (₹) *';
+      var prInp = document.createElement('input');
+      prInp.type = 'number';
+      prInp.inputMode = 'decimal';
+      prInp.min = '0';
+      prInp.step = '1';
+      prInp.required = true;
+      prInp.setAttribute('data-size-price', sz);
+      prInp.placeholder = 'Enter ₹ (required)';
+      prInp.title = 'Total price (₹) for ' + sz;
+      prInp.value = (sp.total_price !== null && sp.total_price !== undefined) ? String(sp.total_price) : '';
+      prBox.appendChild(prLbl);
+      prBox.appendChild(prInp);
+
+      wtInp.addEventListener('input', function () {
+        sp.wtTouched = true;
+        sp.weight_g = kgToG(wtInp.value) || 0;
+        var sumSpG = 0;
+        keys.forEach(function (k) { sumSpG += (S.hSizePricing[k] ? S.hSizePricing[k].weight_g || 0 : 0); });
+        var curRejG = kgToG($('#h-rej-g').value) || 0;
+        if (sumSpG + curRejG > 0) {
+          $('#h-g').value = toKg(sumSpG + curRejG);
+        }
+        updateRowRate();
+        calcHarvestLive();
       });
-      host.appendChild(btn);
+
+      prInp.addEventListener('input', function () {
+        var v = num(prInp.value);
+        sp.total_price = (v !== null && !isNaN(v)) ? v : null;
+        updateRowRate();
+        calcHarvestLive();
+      });
+
+      inputsWrap.appendChild(wtBox);
+      inputsWrap.appendChild(prBox);
+
+      card.appendChild(head);
+      card.appendChild(inputsWrap);
+      host.appendChild(card);
     });
   }
 
-  function syncHarvestWeightLive() {
-    if (!S.hEditId && !S.hWTouched) {
-      var eligible = getEligibleHarvestBoxes();
-      var sum = 0;
-      eligible.forEach(function (b) {
-        if (S.hSel[b.box_no]) sum += deriveBox(b).cur;
+  function buildCrabOutcomePicker(entry, isEdit, emptyBoxes) {
+    var row = document.createElement('div');
+    var selected = isEdit || !!S.hSel[entry.box_no];
+    var cls = 'h-crab-row';
+    if (selected) cls += ' is-selected';
+    if (selected && entry.outcome === 'rejected') cls += ' is-rejected';
+    if (selected && entry.outcome === 'returned') cls += ' is-returned';
+    row.className = cls;
+
+    var top = document.createElement('div');
+    top.className = 'h-crab-top';
+
+    if (isEdit) {
+      var bTag = document.createElement('span');
+      bTag.className = 'h-crab-pick';
+      bTag.textContent = 'Box ' + fmtBoxNo(entry.box_no);
+      top.appendChild(bTag);
+    } else {
+      var lbl = document.createElement('label');
+      lbl.className = 'h-crab-pick';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'tick';
+      cb.checked = !!S.hSel[entry.box_no];
+      cb.addEventListener('change', function () {
+        if (cb.checked) {
+          S.hSel[entry.box_no] = true;
+          if (!S.hItemState[entry.key]) {
+            S.hItemState[entry.key] = {
+              box_no: entry.box_no,
+              size: entry.size === 'Ungraded' ? '' : entry.size,
+              outcome: 'accepted',
+              return_box_no: entry.box_no
+            };
+          }
+        } else {
+          delete S.hSel[entry.box_no];
+        }
+        renderHarvestBoxPicker();
+        syncHarvestWeightLive();
       });
+      lbl.appendChild(cb);
+      lbl.appendChild(document.createTextNode('Box ' + fmtBoxNo(entry.box_no)));
+      top.appendChild(lbl);
+    }
+
+    var wtSpan = document.createElement('span');
+    wtSpan.className = 'h-crab-wt';
+    wtSpan.textContent = fmtKg(entry.weight_g) + ' kg';
+    top.appendChild(wtSpan);
+    row.appendChild(top);
+
+    var szWrap = document.createElement('div');
+    szWrap.className = 'h-crab-size-wrap';
+
+    var szSel = document.createElement('select');
+    szSel.hidden = true;
+    szSel.setAttribute('aria-label', 'Size for Box ' + fmtBoxNo(entry.box_no));
+    var optNone = document.createElement('option');
+    optNone.value = '';
+    optNone.textContent = 'Select size';
+    szSel.appendChild(optNone);
+    HARVEST_SIZES.forEach(function (sz) {
+      var o = document.createElement('option');
+      o.value = sz;
+      o.textContent = sz;
+      if (entry.size === sz) o.selected = true;
+      szSel.appendChild(o);
+    });
+    szSel.value = (entry.size && entry.size !== 'Ungraded') ? entry.size : '';
+    szSel.addEventListener('change', function () {
+      if (!isEdit && !S.hSel[entry.box_no]) S.hSel[entry.box_no] = true;
+      if (!S.hItemState[entry.key]) {
+        S.hItemState[entry.key] = { box_no: entry.box_no, item_id: entry.item_id, outcome: entry.outcome, return_box_no: entry.return_box_no };
+      }
+      S.hItemState[entry.key].size = szSel.value;
+      renderHarvestBoxPicker();
+      syncHarvestWeightLive();
+    });
+    szWrap.appendChild(szSel);
+    renderSizeDropdown(szSel);
+    row.appendChild(szWrap);
+
+    if (selected) {
+      var right = document.createElement('div');
+      right.className = 'h-crab-right';
+
+      var seg = document.createElement('div');
+      seg.className = 'h-out-seg';
+      [['accepted', 'Accept'], ['rejected', 'Reject'], ['returned', 'Back to Box']].forEach(function (pair) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'h-out-btn' + (entry.outcome === pair[0] ? ' active' : '');
+        b.setAttribute('data-out', pair[0]);
+        b.textContent = pair[1];
+        b.addEventListener('click', function () {
+          if (!S.hItemState[entry.key]) {
+            S.hItemState[entry.key] = { box_no: entry.box_no, item_id: entry.item_id, size: entry.size, return_box_no: entry.return_box_no };
+          }
+          S.hItemState[entry.key].outcome = pair[0];
+          S.hRejTouched = false;
+          renderHarvestBoxPicker();
+          syncHarvestWeightLive();
+        });
+        seg.appendChild(b);
+      });
+      right.appendChild(seg);
+
+      if (isEdit && entry.outcome === 'returned') {
+        var retSel = document.createElement('select');
+        retSel.className = 'h-crab-ret-sel';
+        retSel.title = 'Choose empty box number';
+        if (!emptyBoxes.length) {
+          var noOpt = document.createElement('option');
+          noOpt.value = '';
+          noOpt.textContent = 'No empty boxes';
+          retSel.appendChild(noOpt);
+        } else {
+          var chosen = emptyBoxes.indexOf(entry.return_box_no) >= 0 ? entry.return_box_no : emptyBoxes[0];
+          if (S.hItemState[entry.key]) S.hItemState[entry.key].return_box_no = chosen;
+          emptyBoxes.forEach(function (bno) {
+            var ro = document.createElement('option');
+            ro.value = String(bno);
+            ro.textContent = '→ Box ' + fmtBoxNo(bno) + (bno === entry.box_no ? ' (same)' : '');
+            if (bno === chosen) ro.selected = true;
+            retSel.appendChild(ro);
+          });
+        }
+        retSel.addEventListener('change', function () {
+          if (!S.hItemState[entry.key]) S.hItemState[entry.key] = { box_no: entry.box_no, item_id: entry.item_id, size: entry.size, outcome: 'returned' };
+          S.hItemState[entry.key].return_box_no = parseInt(retSel.value, 10) || entry.box_no;
+        });
+        right.appendChild(retSel);
+      }
+      row.appendChild(right);
+    }
+
+    return row;
+  }
+
+  function collectHarvestDisplayList(isEdit, emptyBoxes) {
+    var list = [];
+    if (isEdit) {
+      var h = S.harvests.find(function (x) { return x.id === S.hEditId; });
+      ((h && h.items) || []).forEach(function (it) {
+        var key = String(it.id || it.box_no);
+        if (!S.hItemState[key]) {
+          S.hItemState[key] = {
+            box_no: it.box_no,
+            item_id: it.id,
+            size: it.size || h.size || '',
+            outcome: it.rejected ? 'rejected' : 'accepted',
+            return_box_no: emptyBoxes.indexOf(it.box_no) >= 0 ? it.box_no : (emptyBoxes[0] || it.box_no)
+          };
+        }
+        var st = S.hItemState[key];
+        list.push({
+          key: key,
+          item_id: it.id,
+          box_no: it.box_no,
+          selected: true,
+          size: st.size,
+          weight_g: it.final_weight_g || it.initial_weight_g || 0,
+          outcome: st.outcome,
+          return_box_no: st.return_box_no
+        });
+      });
+    } else {
+      getEligibleHarvestBoxes().forEach(function (b) {
+        var key = String(b.box_no);
+        var st = S.hItemState[key] || {
+          box_no: b.box_no,
+          size: b.size || '',
+          outcome: 'accepted',
+          return_box_no: b.box_no
+        };
+        list.push({
+          key: key,
+          box_no: b.box_no,
+          selected: !!S.hSel[b.box_no],
+          size: st.size,
+          weight_g: deriveBox(b).cur || 0,
+          outcome: st.outcome,
+          return_box_no: st.return_box_no
+        });
+      });
+    }
+    return list;
+  }
+
+  function matchesWeightQuery(weightG, query) {
+    var q = String(query || '').trim().toLowerCase().replace(/kg$/i, '').trim();
+    if (!q) return true;
+    var g = Number(weightG) || 0;
+    var kg = g / 1000;
+
+    var rangeM = q.match(/^(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)$/);
+    if (rangeM) {
+      var minKg = parseFloat(rangeM[1]);
+      var maxKg = parseFloat(rangeM[2]);
+      if (minKg > maxKg) { var tmp = minKg; minKg = maxKg; maxKg = tmp; }
+      return kg >= minKg - 0.0005 && kg <= maxKg + 0.0005;
+    }
+
+    var cmpM = q.match(/^(>=|<=|>|<)\s*(\d+(?:\.\d+)?)\s*(g)?$/);
+    if (cmpM) {
+      var op = cmpM[1];
+      var valKg = cmpM[3] ? (parseFloat(cmpM[2]) / 1000) : parseFloat(cmpM[2]);
+      if (op === '>=') return kg >= valKg - 0.0005;
+      if (op === '<=') return kg <= valKg + 0.0005;
+      if (op === '>') return kg > valKg + 0.0001;
+      if (op === '<') return kg < valKg - 0.0001;
+    }
+
+    var gramM = q.match(/^(\d+(?:\.\d+)?)\s*g$/);
+    if (gramM) {
+      var targetG = parseFloat(gramM[1]);
+      return Math.abs(g - targetG) < 0.5 || String(Math.round(g)).indexOf(gramM[1]) === 0;
+    }
+
+    var wtStr = fmtKg(g);
+    if (wtStr.indexOf(q) === 0) return true;
+    var qNum = parseFloat(q);
+    if (!isNaN(qNum) && /^\d+(?:\.\d+)?$/.test(q)) {
+      if (Math.abs(kg - qNum) < 0.0005) return true;
+      if (kg.toFixed(3).indexOf(q) === 0) return true;
+    }
+    return false;
+  }
+
+  function filterHarvestDisplayList(list) {
+    var q = String(S.hBoxQuery || '').trim();
+    var flt = S.hBoxFilter || 'all';
+    return list.filter(function (en) {
+      if (q && !matchesWeightQuery(en.weight_g, q)) return false;
+      if (flt === 'accepted') return en.selected && en.outcome === 'accepted';
+      if (flt === 'rejected') return en.selected && en.outcome === 'rejected';
+      if (flt === 'returned') return en.selected && en.outcome === 'returned';
+      if (flt === 'unsized') return !en.size || en.size === 'Ungraded';
+      return true;
+    });
+  }
+
+  function renderHarvestBoxPicker() {
+    var host = $('#h-boxes'); host.textContent = '';
+    var focusHost = $('#h-focus-bar');
+    if (focusHost) { focusHost.textContent = ''; focusHost.hidden = true; }
+    var isEdit = !!S.hEditId;
+
+    $('#h-boxes-lbl').textContent = isEdit ? 'Crabs in this harvest (adjust size, reject, or return to box)' : 'Boxes in Harvest status (group together · set size & outcome)';
+    $('#h-pick-actions').hidden = isEdit;
+
+    var emptyBoxes = isEdit ? getEmptyBoxNumbers(null) : [];
+    var allEntries = collectHarvestDisplayList(isEdit, emptyBoxes);
+
+    var toolsEl = $('#h-box-tools');
+    var filtersEl = $('#h-box-filters');
+    if (!allEntries.length) {
+      if (toolsEl) toolsEl.hidden = true;
+      if (filtersEl) filtersEl.hidden = true;
+      var em = document.createElement('div');
+      em.className = 'log-empty';
+      em.textContent = isEdit
+        ? 'No boxes linked to this harvest'
+        : 'No boxes are currently in Harvest status. Set boxes to Harvest on the Boxes tab first.';
+      host.appendChild(em);
+      renderSizePricingRows();
+      return;
+    }
+
+    var showTools = allEntries.length > 1;
+    if (toolsEl) toolsEl.hidden = !showTools;
+    if (filtersEl) filtersEl.hidden = !showTools;
+
+    var counts = { all: allEntries.length, accepted: 0, rejected: 0, returned: 0, unsized: 0 };
+    allEntries.forEach(function (e) {
+      if (e.selected && e.outcome === 'accepted') counts.accepted++;
+      else if (e.selected && e.outcome === 'rejected') counts.rejected++;
+      else if (e.selected && e.outcome === 'returned') counts.returned++;
+      if (!e.size || e.size === 'Ungraded') counts.unsized++;
+    });
+    if (filtersEl) {
+      var lblMap = { all: 'All', accepted: 'Accept', rejected: 'Reject', returned: 'Back to Box', unsized: 'Unsized' };
+      filtersEl.querySelectorAll('button[data-hf]').forEach(function (btn) {
+        var k = btn.getAttribute('data-hf');
+        btn.setAttribute('aria-pressed', S.hBoxFilter === k ? 'true' : 'false');
+        btn.textContent = lblMap[k] + ' (' + (counts[k] || 0) + ')';
+      });
+    }
+
+    var filtered = filterHarvestDisplayList(allEntries);
+    var useCompact = (S.hViewMode === 'compact') || (S.hViewMode === 'auto' && allEntries.length > 8);
+    var viewBtn = $('#h-view-toggle');
+    if (viewBtn) {
+      var icoEl = viewBtn.querySelector('.h-tool-ico');
+      var lblEl = viewBtn.querySelector('.h-tool-lbl');
+      if (useCompact) {
+        if (lblEl) lblEl.textContent = 'Cards view';
+        else viewBtn.textContent = 'Cards view';
+        if (icoEl) icoEl.innerHTML = '<path fill="currentColor" d="M2 3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v2.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3zm0 6.5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9.5z"/>';
+      } else {
+        if (lblEl) lblEl.textContent = 'Compact grid';
+        else viewBtn.textContent = 'Compact grid';
+        if (icoEl) icoEl.innerHTML = '<path fill="currentColor" d="M2 2h5v5H2V2zm7 0h5v5H9V2zM2 9h5v5H2V9zm7 0h5v5H9V9z"/>';
+      }
+      viewBtn.classList.toggle('is-active', S.hViewMode !== 'auto');
+      viewBtn.setAttribute('aria-pressed', S.hViewMode !== 'auto' ? 'true' : 'false');
+    }
+
+    if (!filtered.length) {
+      var emNone = document.createElement('div');
+      emNone.className = 'log-empty';
+      emNone.textContent = 'No boxes match this search or filter.';
+      host.appendChild(emNone);
+      syncHarvestRejFromItems();
+      renderSizePricingRows();
+      return;
+    }
+
+    if (useCompact) {
+      if (S.hBoxQuery && filtered.length === 1) S.hFocusedKey = filtered[0].key;
+      var focusedEntry = S.hFocusedKey ? filtered.find(function (e) { return e.key === S.hFocusedKey; }) : null;
+      if (!focusedEntry && S.hFocusedKey) {
+        focusedEntry = allEntries.find(function (e) { return e.key === S.hFocusedKey; }) || null;
+      }
+      if (focusHost && focusedEntry) {
+        focusHost.hidden = false;
+        focusHost.appendChild(buildCrabOutcomePicker(focusedEntry, isEdit, emptyBoxes));
+      }
+
+      var grid = document.createElement('div');
+      grid.className = 'h-tile-grid';
+      filtered.forEach(function (en) {
+        var t = document.createElement('button');
+        t.type = 'button';
+        var cls = 'h-tile';
+        if (en.selected) cls += ' is-selected';
+        if (en.selected && en.outcome === 'rejected') cls += ' is-rejected';
+        if (en.selected && en.outcome === 'returned') cls += ' is-returned';
+        if (focusedEntry && focusedEntry.key === en.key) cls += ' is-focused';
+        t.className = cls;
+
+        var szTag = (en.size && en.size !== 'Ungraded') ? shortSizeCode(en.size) : '–';
+        var outTag = en.selected ? (en.outcome === 'rejected' ? ' · Rej' : (en.outcome === 'returned' ? ' · Ret' : '')) : ' · Off';
+        t.innerHTML = '<div class="h-tile-top"><strong>Box ' + dashEsc(fmtBoxNo(en.box_no)) + '</strong><span class="h-tile-chk" aria-hidden="true">' + (en.selected ? '✓' : '') + '</span></div>' +
+          '<span>' + fmtKg(en.weight_g) + 'kg · ' + dashEsc(szTag) + outTag + '</span>';
+        t.addEventListener('click', function () {
+          S.hFocusedKey = (S.hFocusedKey === en.key) ? null : en.key;
+          renderHarvestBoxPicker();
+        });
+        grid.appendChild(t);
+      });
+      host.appendChild(grid);
+    } else {
+      filtered.forEach(function (en) {
+        host.appendChild(buildCrabOutcomePicker(en, isEdit, emptyBoxes));
+      });
+    }
+
+    syncHarvestRejFromItems();
+    renderSizePricingRows();
+  }
+
+  function syncHarvestWeightLive() {
+    var entries = getActiveHarvestEntries();
+    var harvested = entries.filter(function (e) { return e.outcome !== 'returned'; });
+    if (!S.hEditId && !S.hWTouched) {
+      var sum = 0;
+      harvested.forEach(function (e) { sum += (e.weight_g || 0); });
       $('#h-g').value = sum > 0 ? toKg(sum) : '';
     }
+    syncHarvestRejFromItems();
+    renderSizePricingRows();
     calcHarvestLive();
   }
 
   function calcHarvestLive() {
-    var g = kgToG($('#h-g').value);
+    var entries = getActiveHarvestEntries();
+    var returned = entries.filter(function (e) { return e.outcome === 'returned'; });
+    var harvested = entries.filter(function (e) { return e.outcome !== 'returned'; });
+    var accepted = harvested.filter(function (e) { return e.outcome === 'accepted'; });
+
+    var g = kgToG($('#h-g').value) || 0;
+    var rejC = parseInt($('#h-rej-count').value, 10) || 0;
     var rejG = kgToG($('#h-rej-g').value) || 0;
-    var p = num($('#h-price').value);
-    var selBoxes = Object.keys(S.hSel).length;
+    var rejPrice = num($('#h-rej-price') && $('#h-rej-price').value);
 
     var parts = [];
-    if (!S.hEditId && selBoxes > 0) {
-      $('#h-info').textContent = selBoxes + (selBoxes === 1 ? ' box selected. It will be emptied when you save.' : ' boxes selected. They will be emptied when you save.');
+    if (!S.hEditId && entries.length > 0) {
+      var infoParts = [];
+      if (harvested.length > 0) infoParts.push(harvested.length + (harvested.length === 1 ? ' box harvested (emptied on save)' : ' boxes harvested (emptied on save)'));
+      if (returned.length > 0) infoParts.push(returned.length + ' returned to Growing');
+      $('#h-info').textContent = infoParts.join(' · ');
+    } else if (S.hEditId && returned.length > 0) {
+      $('#h-info').textContent = returned.length + (returned.length === 1 ? ' crab will return to Growing box on save.' : ' crabs will return to Growing boxes on save.');
     } else {
       $('#h-info').textContent = '';
     }
 
     var netG = g ? Math.max(0, g - rejG) : 0;
-    if (selBoxes > 0 && g) {
-      parts.push(fmtKg(g / selBoxes) + ' kg per crab');
-    }
-    if (g && rejG > 0) {
+    var acceptedC = Math.max(0, harvested.length - rejC);
+    if (acceptedC > 0 && netG > 0) {
+      parts.push(acceptedC + ' sold · Net ' + fmtKg(netG) + ' kg · ' + fmtKg(netG / acceptedC) + ' kg/crab');
+    } else if (g > 0 && rejG > 0) {
       parts.push('Net ' + fmtKg(netG) + ' kg');
     }
-    if (g && p !== null) {
-      parts.push('Revenue ' + fmtMoney((netG / 1000) * p));
+
+    var accPriceSum = 0;
+    var hasAccPrice = false;
+    var accSizes = {};
+    accepted.forEach(function (e) { accSizes[e.size || 'Ungraded'] = true; });
+    Object.keys(accSizes).forEach(function (sz) {
+      var sp = S.hSizePricing[sz];
+      if (sp && sp.total_price !== null && sp.total_price !== undefined) {
+        hasAccPrice = true;
+        accPriceSum += Number(sp.total_price) || 0;
+      }
+    });
+
+    var totalRev = (hasAccPrice ? accPriceSum : 0) + (rejPrice || 0);
+    if (hasAccPrice || (rejPrice !== null && rejPrice > 0)) {
+      var effStr = (hasAccPrice && netG > 0) ? (' (Eff. ' + fmtMoney(accPriceSum / (netG / 1000)) + '/kg)') : '';
+      parts.push('Total Revenue ' + fmtMoney(totalRev) + effStr);
+    } else if (harvested.length > 0) {
+      parts.push('Payment: Pending ₹');
     }
     $('#h-calc').textContent = parts.join(' · ');
   }
@@ -2617,88 +3452,234 @@
     S.hEditId = id || null;
     S.hDelArmed = false;
     S.hSel = {};
+    S.hItemState = {};
+    S.hSizePricing = {};
+    S.hRejTouched = false;
     S.hWTouched = !!id;
+    S.hBoxQuery = '';
+    S.hBoxFilter = 'all';
+    S.hViewMode = 'auto';
+    S.hFocusedKey = null;
+    if ($('#h-box-search')) $('#h-box-search').value = '';
+    if ($('#h-bulk-bar')) $('#h-bulk-bar').hidden = true;
+    if ($('#h-bulk-toggle')) {
+      $('#h-bulk-toggle').setAttribute('aria-expanded', 'false');
+      $('#h-bulk-toggle').classList.remove('is-active');
+    }
+    if ($('#h-bulk-count')) $('#h-bulk-count').value = '';
 
     var h = id ? S.harvests.find(function (x) { return x.id === id; }) : null;
 
     $('#h-title').textContent = h ? 'Edit harvest' : 'Log harvest';
     $('#h-date').value = h ? h.harvest_date : today();
-    setSizeSelectValue($('#h-grade'), h ? h.size : '');
     $('#h-g').value = h ? toKg(h.total_weight_g) : '';
-    $('#h-price').value = h && h.price_per_kg ? h.price_per_kg : '';
     $('#h-rej-count').value = h && h.rejected_count ? h.rejected_count : '';
     $('#h-rej-g').value = h && h.rejected_weight_g ? toKg(h.rejected_weight_g) : '';
+    if ($('#h-rej-price')) $('#h-rej-price').value = (h && h.rejected_total_price !== null && h.rejected_total_price !== undefined) ? h.rejected_total_price : '';
+    if ($('#h-rej-size')) $('#h-rej-size').value = (h && h.rejected_size) ? h.rejected_size : '';
     $('#h-rej-reason').value = h && h.rejection_reason ? h.rejection_reason : '';
     $('#h-buyer').value = h ? h.buyer || '' : '';
     $('#h-notes').value = h ? h.notes || '' : '';
     $('#h-del').hidden = !h;
     $('#h-del').textContent = 'Delete';
 
+    if (h) {
+      S.hRejTouched = !!(h.rejected_count || h.rejected_weight_g);
+      var emptyBoxes = getEmptyBoxNumbers(null);
+      (h.items || []).forEach(function (it) {
+        var key = String(it.id || it.box_no);
+        S.hItemState[key] = {
+          box_no: it.box_no,
+          item_id: it.id,
+          size: it.size || h.size || '',
+          outcome: it.rejected ? 'rejected' : 'accepted',
+          return_box_no: emptyBoxes.indexOf(it.box_no) >= 0 ? it.box_no : (emptyBoxes[0] || it.box_no)
+        };
+      });
+      if (h.size_pricing && typeof h.size_pricing === 'object') {
+        Object.keys(h.size_pricing).forEach(function (sz) {
+          var row = h.size_pricing[sz];
+          if (row) {
+            S.hSizePricing[sz] = {
+              weight_g: Number(row.weight_g) || 0,
+              total_price: (row.total_price !== null && row.total_price !== undefined) ? Number(row.total_price) : null,
+              wtTouched: true
+            };
+          }
+        });
+      } else if (harvestLotHasPrice(h)) {
+        var netG = Math.max(0, (h.total_weight_g || 0) - (h.rejected_weight_g || 0));
+        var legacyAccRev = (h.accepted_total_price !== null && h.accepted_total_price !== undefined)
+          ? Number(h.accepted_total_price)
+          : ((h.total_price !== null && h.total_price !== undefined)
+            ? Number(h.total_price)
+            : Math.round((netG / 1000) * (h.price_per_kg || 0)));
+        var accItems = (h.items || []).filter(function (it) { return !it.rejected && it.outcome !== 'rejected'; });
+        var firstSz = accItems.length ? (accItems[0].size || h.size || 'Ungraded') : (h.size || 'Ungraded');
+        var distinctSz = {};
+        accItems.forEach(function (it) { distinctSz[it.size || h.size || 'Ungraded'] = true; });
+        var szKeys = Object.keys(distinctSz);
+        if (szKeys.length <= 1) {
+          S.hSizePricing[firstSz] = { weight_g: netG, total_price: legacyAccRev, wtTouched: true };
+        } else {
+          var totAccW = 0;
+          var bySzW = {};
+          accItems.forEach(function (it) {
+            var k = it.size || h.size || 'Ungraded';
+            var w = it.final_weight_g || 0;
+            bySzW[k] = (bySzW[k] || 0) + w;
+            totAccW += w;
+          });
+          szKeys.forEach(function (k) {
+            var shareW = totAccW > 0 ? Math.round((netG * bySzW[k]) / totAccW) : 0;
+            var shareP = totAccW > 0 ? Math.round((legacyAccRev * bySzW[k]) / totAccW) : 0;
+            S.hSizePricing[k] = { weight_g: shareW, total_price: shareP, wtTouched: true };
+          });
+        }
+      }
+    }
+
+    if (!h) {
+      getEligibleHarvestBoxes().forEach(function (b) {
+        S.hSel[b.box_no] = true;
+        S.hItemState[String(b.box_no)] = {
+          box_no: b.box_no,
+          size: b.size || '',
+          outcome: 'accepted',
+          return_box_no: b.box_no
+        };
+      });
+    }
+
     S.hFiles = h && h.files ? JSON.parse(JSON.stringify(h.files)) : [];
     renderHarvestFiles();
     renderHarvestBoxPicker();
-    calcHarvestLive();
+    if (!h) syncHarvestWeightLive();
+    else calcHarvestLive();
 
     $('#harvest-modal').hidden = false;
+    closeAllPartyDropdowns(null);
   }
 
   async function saveHarvest() {
     if (S.saving) return;
     var date = $('#h-date').value;
-    var size = $('#h-grade').value;
     var g = kgToG($('#h-g').value);
     var rejC = parseInt($('#h-rej-count').value, 10) || 0;
     var rejG = kgToG($('#h-rej-g').value) || 0;
+    var rejPrice = num($('#h-rej-price') && $('#h-rej-price').value);
+    var rejSize = $('#h-rej-size') ? $('#h-rej-size').value : '';
     var rejReason = $('#h-rej-reason').value.trim();
-    var p = num($('#h-price').value);
     var buyer = $('#h-buyer').value.trim();
     var notes = $('#h-notes').value.trim();
 
-    if (!size) { toast('Select the crab size.'); $('#h-grade').focus(); return; }
-    if (!date) { toast('Pick the harvest date.'); $('#h-date').focus(); return; }
-    if (g === null || g <= 0) { toast('Enter the total weight in kg.'); $('#h-g').focus(); return; }
-    if (rejC < 0) { toast('Rejected count cannot be negative.'); $('#h-rej-count').focus(); return; }
-    if (rejG < 0) { toast('Rejected weight cannot be negative.'); $('#h-rej-g').focus(); return; }
-    if (rejG > g) { toast('Rejected weight cannot exceed total weight.'); $('#h-rej-g').focus(); return; }
-    if (p !== null && p < 0) { toast('Price per kg cannot be negative.'); $('#h-price').focus(); return; }
-
     var isEdit = !!S.hEditId;
-    var selBoxes = Object.keys(S.hSel).map(Number);
-
-    if (!isEdit && !selBoxes.length) {
-      toast('Select at least one box in Harvest status.'); return;
+    var entries = getActiveHarvestEntries();
+    if (!entries.length) {
+      toast(isEdit ? 'No boxes in this harvest.' : 'Select at least one box in Harvest status.');
+      return;
     }
+
+    var harvestedEntries = entries.filter(function (e) { return e.outcome !== 'returned'; });
+    var acceptedEntries = harvestedEntries.filter(function (e) { return e.outcome === 'accepted'; });
+
+    if (!date) { toast('Pick the harvest date.'); $('#h-date').focus(); return; }
+    if (harvestedEntries.length > 0) {
+      if (g === null || g <= 0) { toast('Enter the total weight in kg.'); $('#h-g').focus(); return; }
+      if (rejC < 0) { toast('Rejected count cannot be negative.'); $('#h-rej-count').focus(); return; }
+      if (rejC > harvestedEntries.length) { toast('Rejected crabs cannot exceed harvested crabs.'); $('#h-rej-count').focus(); return; }
+      if (rejG < 0) { toast('Rejected weight cannot be negative.'); $('#h-rej-g').focus(); return; }
+      if (rejG > g) { toast('Rejected weight cannot exceed total weight.'); $('#h-rej-g').focus(); return; }
+      if (rejPrice !== null && rejPrice < 0) { toast('Rejected price cannot be negative.'); $('#h-rej-price').focus(); return; }
+    }
+
+    var sizePricingPayload = {};
+    var accSizeSet = {};
+    acceptedEntries.forEach(function (e) { accSizeSet[e.size || 'Ungraded'] = true; });
+    var acceptedCountAfterManual = Math.max(0, harvestedEntries.length - (S.hRejTouched ? rejC : acceptedEntries.length < harvestedEntries.length ? (harvestedEntries.length - acceptedEntries.length) : 0));
+    var missingSize = null;
+    var spError = null;
+    if (acceptedCountAfterManual > 0) {
+      Object.keys(accSizeSet).forEach(function (sz) {
+        var sp = S.hSizePricing[sz];
+        if (!sp || sp.total_price === null || sp.total_price === undefined) {
+          if (!missingSize) missingSize = sz;
+          return;
+        }
+        if (sp.total_price < 0) {
+          spError = 'Total price cannot be negative.';
+          return;
+        }
+        sizePricingPayload[sz] = {
+          weight_g: Math.max(0, parseInt(sp.weight_g, 10) || 0),
+          total_price: sp.total_price
+        };
+      });
+    }
+    if (missingSize) {
+      toast('Enter Total price (₹) for ' + (missingSize === 'Ungraded' ? 'Accepted crabs' : missingSize));
+      var focusInp = document.querySelector('#h-size-prices input[data-size-price]');
+      document.querySelectorAll('#h-size-prices input[data-size-price]').forEach(function (el) {
+        if (el.getAttribute('data-size-price') === missingSize) focusInp = el;
+      });
+      if (focusInp) focusInp.focus();
+      return;
+    }
+    if (spError) { toast(spError); return; }
 
     S.saving = true;
     $('#h-save').disabled = true;
 
     try {
       if (isEdit) {
-        await window.CrabApi.updateHarvest(S.hEditId, {
+        var res = await window.CrabApi.updateHarvest(S.hEditId, {
           harvest_date: date,
-          size: size,
+          size: undefined,
           total_weight_g: g,
           rejected_count: rejC,
           rejected_weight_g: rejG,
+          rejected_size: rejSize,
+          rejected_total_price: rejPrice,
           rejection_reason: rejReason,
-          price_per_kg: p,
+          size_pricing: sizePricingPayload,
+          items: entries.map(function (e) {
+            return {
+              id: e.item_id,
+              box_no: e.box_no,
+              size: e.size === 'Ungraded' ? '' : e.size,
+              outcome: e.outcome,
+              return_box_no: e.return_box_no
+            };
+          }),
           buyer: buyer,
           notes: notes
         });
-        toast('Harvest updated');
+        toast(res && res.returned_only ? 'Crabs returned to growing boxes' : 'Harvest updated');
       } else {
-        await window.CrabApi.createHarvest({
+        var createRes = await window.CrabApi.createHarvest({
           harvest_date: date,
-          size: size,
-          total_weight_g: g,
+          size: '',
+          total_weight_g: g || 0,
           rejected_count: rejC,
           rejected_weight_g: rejG,
+          rejected_size: rejSize,
+          rejected_total_price: rejPrice,
           rejection_reason: rejReason,
-          price_per_kg: p,
+          size_pricing: sizePricingPayload,
           buyer: buyer,
           notes: notes
-        }, selBoxes);
-        toast('Harvest logged. Selected boxes are now empty.');
+        }, entries.map(function (e) {
+          return {
+            box_no: e.box_no,
+            size: e.size === 'Ungraded' ? '' : e.size,
+            outcome: e.outcome
+          };
+        }));
+        if (createRes && createRes.returned_only) {
+          toast('Selected boxes returned to Growing');
+        } else {
+          toast('Harvest logged. Harvested boxes are now empty.');
+        }
       }
       await loadData();
       $('#harvest-modal').hidden = true;
@@ -3491,19 +4472,22 @@
     });
     alerts.sort(function (a, b) { return b.t - a.t; });
 
-    var alertBody = $('#alerts'); alertBody.textContent = '';
-    if (!alerts.length) {
-      var tr0 = document.createElement('tr'); var td0 = document.createElement('td');
-      td0.className = 'muted'; td0.textContent = locs.length ? 'Nothing out of range in this period.' : 'No readings yet.';
-      tr0.appendChild(td0); alertBody.appendChild(tr0);
-    } else {
-      alerts.slice(0, 15).forEach(function (al) {
-        var tr = document.createElement('tr');
-        [fmtDT(al.t), al.loc, al.msg].forEach(function (txt) {
-          var td = document.createElement('td'); td.textContent = txt; tr.appendChild(td);
+    var alertBody = $('#alerts');
+    if (alertBody) {
+      alertBody.textContent = '';
+      if (!alerts.length) {
+        var tr0 = document.createElement('tr'); var td0 = document.createElement('td');
+        td0.className = 'muted'; td0.textContent = locs.length ? 'Nothing out of range in this period.' : 'No readings yet.';
+        tr0.appendChild(td0); alertBody.appendChild(tr0);
+      } else {
+        alerts.slice(0, 15).forEach(function (al) {
+          var tr = document.createElement('tr');
+          [fmtDT(al.t), al.loc, al.msg].forEach(function (txt) {
+            var td = document.createElement('td'); td.textContent = txt; tr.appendChild(td);
+          });
+          alertBody.appendChild(tr);
         });
-        alertBody.appendChild(tr);
-      });
+      }
     }
   }
 
@@ -5006,8 +5990,9 @@
         : 'Harvest sales vs. crab cost';
     }
 
-    // 1. Revenue, Cost & Net Profit Grouped Bar Chart (Pure SVG)
+    // 1. Revenue, Cost & Net Profit Grouped Bar Chart (Pure SVG with exact ₹ labels & Zoom)
     var revBox = $('#dash-rev-chart');
+    var revDetail = $('#dash-rev-detail');
     if (revBox) {
       var revDates = filteredProfits.map(function (r) { return String(r.harvest_date || '').slice(0, 10); }).filter(Boolean);
       var useMonthlyRev = dashShouldUseMonthly(revDates, range);
@@ -5024,25 +6009,39 @@
         revBucketsMap[k].cost += bp;
         revBucketsMap[k].profit += pr;
       });
-      var revSeries = Object.keys(revBucketsMap).sort().slice(-8).map(function (k) { return revBucketsMap[k]; });
+      var zoom = Number(S.dashRevZoom) || 1;
+      var revSeries = Object.keys(revBucketsMap).sort().slice(zoom > 1 ? -16 : -10).map(function (k) { return revBucketsMap[k]; });
+
+      document.querySelectorAll('#dash-rev-zoom button[data-zoom]').forEach(function (zb) {
+        var zv = parseFloat(zb.getAttribute('data-zoom'));
+        zb.classList.toggle('active', Math.abs(zv - zoom) < 0.01);
+      });
 
       if (!revSeries.length) {
         revBox.innerHTML = '<div class="dash-empty">No harvest revenue data recorded in this period yet.</div>';
+        if (revDetail) revDetail.hidden = true;
       } else {
         var maxVal = 1;
         revSeries.forEach(function (b) {
           maxVal = Math.max(maxVal, b.rev, b.cost, Math.abs(b.profit));
         });
-        var svgW = Math.max(520, revSeries.length * 76 + 70);
-        var svgH = 205;
-        var padL = 52, padR = 14, padT = 16, padB = 34;
+        var stepPerGroup = Math.round(112 * zoom);
+        var svgW = Math.max(Math.round(520 * zoom), revSeries.length * stepPerGroup + 76);
+        var svgH = Math.round(240 + (zoom - 1) * 32);
+        var padL = 56, padR = 26, padT = 54, padB = 34;
         var plotW = svgW - padL - padR;
         var plotH = svgH - padT - padB;
         var baseY = padT + plotH;
         var groupW = plotW / revSeries.length;
-        var barW = Math.min(18, Math.max(8, Math.floor((groupW - 14) / 3)));
+        var barGap = Math.max(6, Math.round(8 * zoom));
+        var barW = Math.min(34, Math.max(12, Math.floor((groupW - barGap * 3) / 3)));
+        var lblFont = zoom >= 2 ? 11 : 10;
 
-        var svgParts = ['<svg viewBox="0 0 ' + svgW + ' ' + svgH + '" role="img" aria-label="Revenue cost and net profit chart">'];
+        if (!S.dashRevSel || !revSeries.some(function (b) { return b.key === S.dashRevSel; })) {
+          S.dashRevSel = revSeries[revSeries.length - 1].key;
+        }
+
+        var svgParts = ['<svg width="' + svgW + '" height="' + svgH + '" viewBox="0 0 ' + svgW + ' ' + svgH + '" style="width:' + svgW + 'px;height:' + svgH + 'px" role="img" aria-label="Revenue cost and net profit chart">'];
         [0, 0.5, 1].forEach(function (t) {
           var y = Math.round((baseY - t * plotH) * 10) / 10;
           var tickVal = maxVal * t;
@@ -5051,29 +6050,63 @@
         });
 
         revSeries.forEach(function (b, idx) {
-          var cx = padL + idx * groupW + groupW / 2;
+          var gx = padL + idx * groupW;
+          var cx = gx + groupW / 2;
+          var isSel = S.dashRevSel === b.key;
+          if (isSel) {
+            svgParts.push('<rect x="' + Math.round(gx + 4) + '" y="' + (padT - 8) + '" width="' + Math.round(groupW - 8) + '" height="' + (plotH + 10) + '" rx="8" fill="rgba(2,132,199,0.08)" stroke="rgba(2,132,199,0.28)"/>');
+          }
           var vals = [
-            { val: b.rev, clr: '#0284c7', lbl: 'Revenue' },
-            { val: b.cost, clr: '#94a3b8', lbl: 'Cost' },
-            { val: Math.max(0, b.profit), clr: b.profit >= 0 ? '#16a34a' : '#ef4444', lbl: 'Profit', raw: b.profit }
+            { val: b.rev, clr: '#0284c7', lbl: 'Revenue', txtClr: '#0369a1' },
+            { val: b.cost, clr: '#94a3b8', lbl: 'Cost', txtClr: '#64748b' },
+            { val: Math.max(0, b.profit), clr: b.profit >= 0 ? '#16a34a' : '#ef4444', lbl: 'Profit', raw: b.profit, txtClr: b.profit >= 0 ? '#15803d' : '#dc2626' }
           ];
-          var startX = cx - (barW * 3 + 6) / 2;
+          var totalBarsW = barW * 3 + barGap * 2;
+          var startX = cx - totalBarsW / 2;
           vals.forEach(function (item, j) {
             var h = item.val > 0 ? Math.max(3, Math.round((item.val / maxVal) * plotH)) : 0;
-            var x = Math.round(startX + j * (barW + 3));
+            var x = Math.round(startX + j * (barW + barGap));
             var y = baseY - h;
+            var exactVal = item.raw !== undefined ? item.raw : item.val;
+            var exactTxt = (exactVal < 0 ? '-' : '') + fmtMoney(Math.abs(exactVal));
             if (h > 0) {
               svgParts.push(
                 '<rect x="' + x + '" y="' + y + '" width="' + barW + '" height="' + h + '" rx="3" fill="' + item.clr + '">' +
-                  '<title>' + dashEsc(dashBucketLabel(b.key, useMonthlyRev) + ' ' + item.lbl + ': ' + fmtMoney(item.raw !== undefined ? item.raw : item.val)) + '</title>' +
+                  '<title>' + dashEsc(dashBucketLabel(b.key, useMonthlyRev) + ' ' + item.lbl + ': ' + exactTxt) + '</title>' +
                 '</rect>'
               );
             }
+            var lx = Math.round(x + barW / 2);
+            var ly = Math.max(14, y - 5);
+            svgParts.push(
+              '<text x="' + lx + '" y="' + ly + '" text-anchor="start" font-size="' + lblFont + '" font-weight="700" fill="' + item.txtClr + '" transform="rotate(-35 ' + lx + ' ' + ly + ')">' +
+                dashEsc(exactTxt) +
+              '</text>'
+            );
           });
-          svgParts.push('<text x="' + Math.round(cx) + '" y="' + (baseY + 18) + '" text-anchor="middle" font-size="10.5" fill="#64748b">' + dashEsc(dashBucketLabel(b.key, useMonthlyRev)) + '</text>');
+          svgParts.push('<text x="' + Math.round(cx) + '" y="' + (baseY + 18) + '" text-anchor="middle" font-size="10.5" font-weight="' + (isSel ? '700' : '500') + '" fill="' + (isSel ? '#0284c7' : '#64748b') + '">' + dashEsc(dashBucketLabel(b.key, useMonthlyRev)) + '</text>');
+          svgParts.push('<rect class="dash-rev-hit" data-bucket="' + dashEsc(b.key) + '" x="' + Math.round(gx) + '" y="' + padT + '" width="' + Math.round(groupW) + '" height="' + (plotH + 24) + '" fill="transparent" style="cursor:pointer"/>');
         });
         svgParts.push('</svg>');
         revBox.innerHTML = svgParts.join('');
+
+        revBox.querySelectorAll('.dash-rev-hit').forEach(function (hit) {
+          hit.addEventListener('click', function () {
+            S.dashRevSel = hit.getAttribute('data-bucket');
+            renderDashboard();
+          });
+        });
+
+        var selB = revSeries.find(function (b) { return b.key === S.dashRevSel; });
+        if (revDetail && selB) {
+          revDetail.hidden = false;
+          var pStr = (selB.profit < 0 ? '-' : '') + fmtMoney(Math.abs(selB.profit));
+          revDetail.innerHTML =
+            '<strong>' + dashEsc(dashBucketLabel(selB.key, useMonthlyRev)) + ':</strong>' +
+            '<span style="color:#0284c7">Revenue <strong>' + dashEsc(fmtMoney(selB.rev)) + '</strong></span>' +
+            '<span style="color:#64748b">Cost <strong>' + dashEsc(fmtMoney(selB.cost)) + '</strong></span>' +
+            '<span style="color:' + (selB.profit >= 0 ? '#16a34a' : '#dc2626') + '">Profit <strong>' + dashEsc(pStr) + '</strong></span>';
+        }
       }
     }
 
@@ -5183,18 +6216,20 @@
       }
     }
 
-    // 3. Top Buyers Ranked Bars
+    // 3. Top Buyers Ranked Bars (case-insensitive grouping)
     var buyersEl = $('#dash-buyers-rank');
     if (buyersEl) {
       var buyersMap = {};
       filteredHarvests.forEach(function (h) {
-        var name = String(h.buyer || 'Direct / Unspecified').trim() || 'Direct / Unspecified';
+        var name = normPartyName(h.buyer) || 'Direct / Unspecified';
+        var key = name.toLowerCase();
         var netW = Math.max(0, (h.total_weight_g || 0) - (h.rejected_weight_g || 0));
-        var rev = (h.price_per_kg || 0) > 0 ? Math.round((netW / 1000) * h.price_per_kg) : 0;
-        if (!buyersMap[name]) buyersMap[name] = { name: name, revenue: 0, weightG: 0, lots: 0 };
-        buyersMap[name].revenue += rev;
-        buyersMap[name].weightG += netW;
-        buyersMap[name].lots += 1;
+        var rev = Math.round(harvestLotRevenue(h));
+        if (!buyersMap[key]) buyersMap[key] = { name: name, revenue: 0, weightG: 0, lots: 0 };
+        else buyersMap[key].name = pickBetterPartyCase(buyersMap[key].name, name);
+        buyersMap[key].revenue += rev;
+        buyersMap[key].weightG += netW;
+        buyersMap[key].lots += 1;
       });
       var buyersTop = Object.keys(buyersMap).map(function (k) { return buyersMap[k]; }).sort(function (a, b) {
         return (b.revenue - a.revenue) || (b.weightG - a.weightG);
@@ -5221,7 +6256,7 @@
       }
     }
 
-    // 4. Top Suppliers Ranked Bars (linked with Dead Crab mortality per batch_no)
+    // 4. Top Suppliers Ranked Bars (case-insensitive grouping, linked with Dead Crab mortality per batch_no)
     var suppliersEl = $('#dash-suppliers-rank');
     if (suppliersEl) {
       var deadBatches = {};
@@ -5234,16 +6269,18 @@
 
       var supMap = {};
       filteredInv.forEach(function (c) {
-        var name = String(c.seller || 'Direct Supplier').trim() || 'Direct Supplier';
-        if (!supMap[name]) supMap[name] = { name: name, crabs: 0, weightG: 0, cost: 0, dead: 0, seenBatches: {} };
-        supMap[name].crabs += 1;
-        supMap[name].weightG += (c.weight_g || 0);
-        if (typeof c.price === 'number') supMap[name].cost += c.price;
+        var name = normPartyName(c.seller) || 'Direct Supplier';
+        var key = name.toLowerCase();
+        if (!supMap[key]) supMap[key] = { name: name, crabs: 0, weightG: 0, cost: 0, dead: 0, seenBatches: {} };
+        else supMap[key].name = pickBetterPartyCase(supMap[key].name, name);
+        supMap[key].crabs += 1;
+        supMap[key].weightG += (c.weight_g || 0);
+        if (typeof c.price === 'number') supMap[key].cost += c.price;
         if (c.batch_no) {
           var bn = String(c.batch_no).toLowerCase();
-          if (!supMap[name].seenBatches[bn] && deadBatches[bn]) {
-            supMap[name].dead += deadBatches[bn];
-            supMap[name].seenBatches[bn] = true;
+          if (!supMap[key].seenBatches[bn] && deadBatches[bn]) {
+            supMap[key].dead += deadBatches[bn];
+            supMap[key].seenBatches[bn] = true;
           }
         }
       });
@@ -5443,6 +6480,27 @@
         renderDashboard();
       });
     });
+    var dashZoomSteps = [1, 1.5, 2, 3];
+    document.querySelectorAll('#dash-rev-zoom button[data-zoom]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        S.dashRevZoom = parseFloat(btn.getAttribute('data-zoom')) || 1;
+        renderDashboard();
+      });
+    });
+    if ($('#dash-rev-zout')) {
+      $('#dash-rev-zout').addEventListener('click', function () {
+        var idx = dashZoomSteps.indexOf(Number(S.dashRevZoom) || 1);
+        S.dashRevZoom = dashZoomSteps[Math.max(0, (idx === -1 ? 0 : idx) - 1)];
+        renderDashboard();
+      });
+    }
+    if ($('#dash-rev-zin')) {
+      $('#dash-rev-zin').addEventListener('click', function () {
+        var idx = dashZoomSteps.indexOf(Number(S.dashRevZoom) || 1);
+        S.dashRevZoom = dashZoomSteps[Math.min(dashZoomSteps.length - 1, (idx === -1 ? 0 : idx) + 1)];
+        renderDashboard();
+      });
+    }
     $('#btn-settings').addEventListener('click', openSettingsModal);
     $('#s-cancel').addEventListener('click', function () { $('#settings').hidden = true; });
     $('#s-save').addEventListener('click', saveSettings);
@@ -5525,6 +6583,21 @@
     $('#btn-cancel').addEventListener('click', closeBoxSheet);
     $('#scrim').addEventListener('click', closeBoxSheet);
     $('#btn-save').addEventListener('click', saveBox);
+    if ($('#dc-cancel')) {
+      $('#dc-cancel').addEventListener('click', function () {
+        if ($('#dead-confirm-modal')) $('#dead-confirm-modal').hidden = true;
+      });
+    }
+    if ($('#dc-keep')) {
+      $('#dc-keep').addEventListener('click', function () {
+        if (S.draftBox) commitSaveBox(S.draftBox, false);
+      });
+    }
+    if ($('#dc-clear')) {
+      $('#dc-clear').addEventListener('click', function () {
+        if (S.draftBox) commitSaveBox(S.draftBox, true);
+      });
+    }
     $('#btn-del').addEventListener('click', deleteBox);
     $('#btn-bmove').addEventListener('click', openMoveBoxModal);
     $('#bm-cancel').addEventListener('click', function () { $('#bmove-modal').hidden = true; });
@@ -5590,6 +6663,8 @@
     });
 
     $('#btn-receive').addEventListener('click', openReceiveModal);
+    setupPartyAutocomplete($('#rc-seller'), $('#rc-seller-toggle'), $('#rc-seller-menu'), 'seller');
+    setupPartyAutocomplete($('#h-buyer'), $('#h-buyer-toggle'), $('#h-buyer-menu'), 'buyer');
     $('#rc-cancel').addEventListener('click', function () { $('#receive-modal').hidden = true; });
     $('#rc-save').addEventListener('click', saveReceiveCrabs);
     $('#rc-count').addEventListener('input', function () {
@@ -5671,35 +6746,134 @@
     $('#h-del').addEventListener('click', deleteHarvest);
     if ($('#exp-harvest')) $('#exp-harvest').addEventListener('click', function () {});
 
-    $('#h-grade').addEventListener('change', function () {
-      if (S.hEditId) return;
-      var sz = $('#h-grade').value;
-      if (!sz) return;
-      S.hSel = {};
-      getEligibleHarvestBoxes().forEach(function (b) {
-        if (b.size === sz) S.hSel[b.box_no] = true;
+    var hPickAll = $('#h-pick-all');
+    if (hPickAll) {
+      hPickAll.addEventListener('click', function () {
+        getEligibleHarvestBoxes().forEach(function (b) { S.hSel[b.box_no] = true; });
+        renderHarvestBoxPicker();
+        syncHarvestWeightLive();
       });
-      renderHarvestBoxPicker();
-      syncHarvestWeightLive();
-    });
-
-    $('#h-all').addEventListener('click', function () {
-      getEligibleHarvestBoxes().forEach(function (b) { S.hSel[b.box_no] = true; });
-      renderHarvestBoxPicker();
-      syncHarvestWeightLive();
-    });
+    }
     $('#h-none').addEventListener('click', function () {
       S.hSel = {};
+      S.hItemState = {};
+      S.hSizePricing = {};
       renderHarvestBoxPicker();
       syncHarvestWeightLive();
     });
 
     $('#h-g').addEventListener('input', function () {
       S.hWTouched = true;
+      renderSizePricingRows();
       calcHarvestLive();
     });
-    $('#h-price').addEventListener('input', calcHarvestLive);
-    $('#h-rej-g').addEventListener('input', calcHarvestLive);
+    $('#h-rej-count').addEventListener('input', function () {
+      S.hRejTouched = true;
+      renderSizePricingRows();
+      calcHarvestLive();
+    });
+    $('#h-rej-g').addEventListener('input', function () {
+      S.hRejTouched = true;
+      renderSizePricingRows();
+      calcHarvestLive();
+    });
+    if ($('#h-rej-size')) {
+      $('#h-rej-size').addEventListener('change', function () {
+        S.hRejTouched = true;
+        renderSizePricingRows();
+        calcHarvestLive();
+      });
+    }
+    if ($('#h-box-search')) {
+      $('#h-box-search').addEventListener('input', function (e) {
+        S.hBoxQuery = e.target.value || '';
+        renderHarvestBoxPicker();
+      });
+    }
+    if ($('#h-view-toggle')) {
+      $('#h-view-toggle').addEventListener('click', function () {
+        var emptyBoxes = S.hEditId ? getEmptyBoxNumbers(null) : [];
+        var all = collectHarvestDisplayList(!!S.hEditId, emptyBoxes);
+        var curCompact = (S.hViewMode === 'compact') || (S.hViewMode === 'auto' && all.length > 8);
+        S.hViewMode = curCompact ? 'cards' : 'compact';
+        renderHarvestBoxPicker();
+      });
+    }
+    if ($('#h-bulk-toggle')) {
+      $('#h-bulk-toggle').addEventListener('click', function () {
+        var bar = $('#h-bulk-bar');
+        if (!bar) return;
+        var nextHidden = !bar.hidden;
+        bar.hidden = nextHidden;
+        $('#h-bulk-toggle').setAttribute('aria-expanded', nextHidden ? 'false' : 'true');
+        $('#h-bulk-toggle').classList.toggle('is-active', !nextHidden);
+      });
+    }
+    if ($('#h-box-filters')) {
+      $('#h-box-filters').querySelectorAll('button[data-hf]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          S.hBoxFilter = btn.getAttribute('data-hf') || 'all';
+          renderHarvestBoxPicker();
+        });
+      });
+    }
+    if ($('#h-bulk-apply-sz')) {
+      $('#h-bulk-apply-sz').addEventListener('click', function () {
+        var sz = $('#h-bulk-size') ? $('#h-bulk-size').value : '';
+        if (!sz) return;
+        var emptyBoxes = S.hEditId ? getEmptyBoxNumbers(null) : [];
+        var all = collectHarvestDisplayList(!!S.hEditId, emptyBoxes);
+        var filtered = filterHarvestDisplayList(all);
+        var cntVal = parseInt($('#h-bulk-count') ? $('#h-bulk-count').value : '', 10);
+        // If a count N is specified, prefer unsized crabs first so splitting 60 XXL + 25 XL + 15 L takes 3 taps!
+        var pool = filtered;
+        if (!isNaN(cntVal) && cntVal > 0) {
+          var unsized = filtered.filter(function (e) { return !e.size || e.size === 'Ungraded'; });
+          pool = (unsized.length ? unsized : filtered).slice(0, cntVal);
+        }
+        pool.forEach(function (e) {
+          if (!S.hEditId) S.hSel[e.box_no] = true;
+          if (!S.hItemState[e.key]) {
+            S.hItemState[e.key] = { box_no: e.box_no, item_id: e.item_id, outcome: e.outcome || 'accepted', return_box_no: e.return_box_no };
+          }
+          S.hItemState[e.key].size = sz;
+        });
+        if ($('#h-bulk-count')) $('#h-bulk-count').value = '';
+        renderHarvestBoxPicker();
+        syncHarvestWeightLive();
+        toast('Updated ' + pool.length + ' crab' + (pool.length === 1 ? '' : 's') + ' to ' + shortSizeCode(sz));
+      });
+    }
+    document.querySelectorAll('#h-bulk-bar button[data-bulk-out]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var outVal = btn.getAttribute('data-bulk-out') || 'accepted';
+        var emptyBoxes = S.hEditId ? getEmptyBoxNumbers(null) : [];
+        var all = collectHarvestDisplayList(!!S.hEditId, emptyBoxes);
+        var filtered = filterHarvestDisplayList(all);
+        var cntVal = parseInt($('#h-bulk-count') ? $('#h-bulk-count').value : '', 10);
+        var pool = (!isNaN(cntVal) && cntVal > 0) ? filtered.slice(0, cntVal) : filtered;
+        pool.forEach(function (e) {
+          if (!S.hEditId) S.hSel[e.box_no] = true;
+          if (!S.hItemState[e.key]) {
+            S.hItemState[e.key] = { box_no: e.box_no, item_id: e.item_id, size: e.size, return_box_no: e.return_box_no };
+          }
+          S.hItemState[e.key].outcome = outVal;
+        });
+        S.hRejTouched = false;
+        renderHarvestBoxPicker();
+        syncHarvestWeightLive();
+        toast('Updated ' + pool.length + ' crab' + (pool.length === 1 ? '' : 's'));
+      });
+    });
+    if ($('#h-rej-price')) $('#h-rej-price').addEventListener('input', calcHarvestLive);
+    document.querySelectorAll('#h-rej-chips button[data-reason]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var r = btn.getAttribute('data-reason') || '';
+        var inp = $('#h-rej-reason');
+        if (!inp) return;
+        inp.value = inp.value && inp.value.indexOf(r) === -1 ? (inp.value + ', ' + r) : r;
+      });
+    });
 
     $('#h-attach').addEventListener('click', function () {
       if (!S.hEditId) {
@@ -5824,7 +6998,7 @@
     // Escape Key Handler for all modals
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
-        var modalIds = ['#reading-modal', '#move-modal', '#crab-modal', '#receive-modal', '#harvest-modal', '#settings', '#bmove-modal'];
+        var modalIds = ['#dead-confirm-modal', '#reading-modal', '#move-modal', '#crab-modal', '#receive-modal', '#harvest-modal', '#settings', '#bmove-modal'];
         for (var i = 0; i < modalIds.length; i++) {
           if (!$(modalIds[i]).hidden) { $(modalIds[i]).hidden = true; return; }
         }

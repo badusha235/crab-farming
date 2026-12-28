@@ -349,6 +349,46 @@
     return Object.assign({}, h, { items: items, files: files });
   }
 
+  function normPartyName(raw) {
+    return String(raw || '').trim().replace(/\s+/g, ' ');
+  }
+
+  function resolveAndSavePartyName(s, historyKey, records, fieldName, rawName) {
+    var clean = normPartyName(rawName);
+    if (!clean) return '';
+    var lower = clean.toLowerCase();
+    if (!s.settings || typeof s.settings !== 'object') s.settings = {};
+    var hist = Array.isArray(s.settings[historyKey]) ? s.settings[historyKey].slice() : [];
+
+    var matched = '';
+    for (var i = 0; i < hist.length; i++) {
+      var hClean = normPartyName(hist[i]);
+      if (hClean && hClean.toLowerCase() === lower) { matched = hClean; break; }
+    }
+    if (!matched && Array.isArray(records)) {
+      for (var j = 0; j < records.length; j++) {
+        var rClean = normPartyName(records[j] && records[j][fieldName]);
+        if (rClean && rClean.toLowerCase() === lower) { matched = rClean; break; }
+      }
+    }
+
+    // Keep existing canonical casing unless existing was all-lowercase and new input has uppercase
+    var chosen = clean;
+    if (matched) {
+      var matchedHasUpper = matched !== matched.toLowerCase();
+      var cleanHasUpper = clean !== clean.toLowerCase();
+      chosen = (!matchedHasUpper && cleanHasUpper) ? clean : matched;
+    }
+
+    var nextHist = [chosen];
+    hist.forEach(function (entry) {
+      var ec = normPartyName(entry);
+      if (ec && ec.toLowerCase() !== lower) nextHist.push(ec);
+    });
+    s.settings[historyKey] = nextHist.slice(0, 100);
+    return chosen;
+  }
+
   function readFileAsBase64(file) {
     return new Promise(function (resolve, reject) {
       var r = new FileReader();
@@ -500,7 +540,7 @@
     receiveCrabs: async function (seller, receivedDate, species, crabs) {
       await initPromise;
       var s = loadStoreSync();
-      var sName = String(seller || '').trim();
+      var sName = resolveAndSavePartyName(s, 'seller_history', s.deliveries, 'seller', seller);
       if (!sName) throw new Error('Seller name is required');
       if (!receivedDate) throw new Error('Received date is required');
       if (!Array.isArray(crabs) || !crabs.length) throw new Error('At least one crab is required');
@@ -553,7 +593,23 @@
       persistStore();
       queueSyncOp('delivery', del.id, false, del);
       createdCrabs.forEach(function (row) { queueSyncOp('crab', row.id, false, row); });
-      return { delivery: del, crabs: createdCrabs };
+      var totalWeightG = 0, totalCost = 0;
+      createdCrabs.forEach(function (row) {
+        totalWeightG += (row.weight_g || 0);
+        if (typeof row.price === 'number') totalCost += row.price;
+      });
+      return {
+        delivery: Object.assign({}, del, {
+          crab_count: createdCrabs.length,
+          total_weight_g: totalWeightG,
+          total_cost: totalCost,
+          in_stock: createdCrabs.length,
+          moved: 0
+        }),
+        crabs: createdCrabs.map(function (row) {
+          return Object.assign({}, row, { seller: del.seller, date: del.received_date });
+        })
+      };
     },
 
     updateInventoryCrab: async function (id, patch) {
@@ -584,7 +640,11 @@
 
       persistStore();
       queueSyncOp('crab', crab.id, false, crab);
-      return Object.assign({}, crab);
+      var del = (s.deliveries || []).find(function (d) { return d.id === crab.delivery_id; });
+      return Object.assign({}, crab, {
+        seller: del ? del.seller : '',
+        date: del ? del.received_date : ''
+      });
     },
 
     removeInventoryCrab: async function (id) {
@@ -682,9 +742,6 @@
 
       var existing = s.boxes[boxNo];
       var status = data.status || (existing ? existing.status : 'growing');
-      if (status === 'harvest' && !data.size && !(existing && existing.size)) {
-        throw new Error('Crab size is required when status is Harvest');
-      }
 
       var w0 = data.initial_weight_g !== undefined ? parseInt(data.initial_weight_g, 10) : (existing ? existing.initial_weight_g : NaN);
       if (isNaN(w0) || w0 <= 0) throw new Error('Initial weight must be positive');
@@ -922,63 +979,160 @@
         .sort(function (a, b) { return (b.harvest_date || '').localeCompare(a.harvest_date || '') || (b.id - a.id); });
     },
 
-    createHarvest: async function (data, selectedBoxNumbers) {
+    createHarvest: async function (data, selectedEntries) {
       await initPromise;
       var s = loadStoreSync();
       if (!data.harvest_date) throw new Error('Harvest date is required');
-      if (!data.size) throw new Error('Crab size grade is required');
-      if (!Array.isArray(selectedBoxNumbers) || !selectedBoxNumbers.length) {
+      if (!Array.isArray(selectedEntries) || !selectedEntries.length) {
         throw new Error('At least one box in Harvest status must be selected');
+      }
+
+      function shortSizeLabel(sz) {
+        var map = {
+          'Jumbo / XXL': 'XXL',
+          'Extra Large (XL)': 'XL',
+          'Big / Large (L)': 'L',
+          'Medium (M)': 'M',
+          'Local / Small (GL)': 'GL'
+        };
+        return map[sz] || sz || 'Ungraded';
+      }
+
+      function summarizeItemsSize(items, fallbackSize) {
+        if (!items || !items.length) return fallbackSize || 'Mixed';
+        var counts = {};
+        items.forEach(function (it) {
+          var sz = it.size || fallbackSize || 'Ungraded';
+          counts[sz] = (counts[sz] || 0) + 1;
+        });
+        var keys = Object.keys(counts);
+        if (keys.length === 1) return keys[0];
+        return keys.map(function (k) { return counts[k] + ' ' + shortSizeLabel(k); }).join(', ');
+      }
+
+      function parseOptMoney(v) {
+        if (v === null || v === undefined || v === '') return null;
+        var n = parseFloat(v);
+        if (isNaN(n) || n < 0) throw new Error('Price cannot be negative');
+        return Number(n.toFixed(2));
+      }
+
+      function cleanSizePricing(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        var out = {};
+        var hasAny = false;
+        Object.keys(raw).forEach(function (k) {
+          var row = raw[k];
+          if (!row) return;
+          var wg = Math.max(0, parseInt(row.weight_g, 10) || 0);
+          var tp = parseOptMoney(row.total_price);
+          out[k] = { weight_g: wg, total_price: tp };
+          hasAny = true;
+        });
+        return hasAny ? out : null;
+      }
+
+      var entries = selectedEntries.map(function (entry) {
+        if (typeof entry === 'number' || typeof entry === 'string') {
+          return { box_no: parseInt(entry, 10), size: data.size || null, outcome: 'accepted' };
+        }
+        return {
+          box_no: parseInt(entry.box_no, 10),
+          size: entry.size || data.size || null,
+          outcome: entry.outcome || (entry.rejected ? 'rejected' : 'accepted')
+        };
+      });
+
+      var loadedEntries = entries.map(function (en) {
+        var b = s.boxes[en.box_no];
+        if (!b) throw new Error('Box ' + en.box_no + ' is empty');
+        if (b.status !== 'harvest') throw new Error('Box ' + en.box_no + ' is not in Harvest status');
+        return { entry: en, box: assembleBox(b) };
+      });
+
+      var returnedEntries = loadedEntries.filter(function (x) { return x.entry.outcome === 'returned'; });
+      var harvestEntries = loadedEntries.filter(function (x) { return x.entry.outcome !== 'returned'; });
+
+      returnedEntries.forEach(function (x) {
+        var b = s.boxes[x.box.box_no];
+        if (!b) return;
+        b.status = 'growing';
+        b.end_date = null;
+        if (x.entry.size) b.size = x.entry.size;
+        b.updated_at = new Date().toISOString();
+      });
+
+      if (!harvestEntries.length) {
+        persistStore();
+        returnedEntries.forEach(function (x) {
+          var packedRet = packBoxEntity(s, x.box.box_no);
+          if (packedRet) queueSyncOp('box', x.box.box_no, false, packedRet);
+        });
+        return {
+          returned_only: true,
+          returned_boxes: returnedEntries.map(function (x) { return x.box.box_no; })
+        };
       }
 
       var totalWeightG = parseInt(data.total_weight_g, 10);
       if (isNaN(totalWeightG) || totalWeightG <= 0) throw new Error('Total weight must be positive');
 
       var rejCount = data.rejected_count ? Math.max(0, parseInt(data.rejected_count, 10) || 0) : 0;
+      if (rejCount > harvestEntries.length) throw new Error('Rejected crabs cannot exceed harvested crabs');
       var rejWeightG = data.rejected_weight_g ? Math.max(0, parseInt(data.rejected_weight_g, 10) || 0) : 0;
       if (rejWeightG > totalWeightG) throw new Error('Rejected weight cannot exceed total weight');
 
-      var boxesToHarvest = selectedBoxNumbers.map(function (bNo) {
-        var b = s.boxes[bNo];
-        if (!b) throw new Error('Box ' + bNo + ' is empty');
-        if (b.status !== 'harvest') throw new Error('Box ' + bNo + ' is not in Harvest status');
-        return assembleBox(b);
-      });
+      var sizePricing = cleanSizePricing(data.size_pricing);
+      var acceptedTotalPrice = null;
+      if (sizePricing) {
+        var anySizePrice = false;
+        var sumSizePrice = 0;
+        Object.keys(sizePricing).forEach(function (k) {
+          if (sizePricing[k].total_price !== null) {
+            anySizePrice = true;
+            sumSizePrice += sizePricing[k].total_price;
+          }
+        });
+        acceptedTotalPrice = anySizePrice ? Number(sumSizePrice.toFixed(2)) : null;
+      } else if (data.accepted_total_price !== undefined) {
+        acceptedTotalPrice = parseOptMoney(data.accepted_total_price);
+      } else if (data.total_price !== undefined) {
+        acceptedTotalPrice = parseOptMoney(data.total_price);
+      }
+      var rejTotalPrice = parseOptMoney(data.rejected_total_price);
+      var totalPrice = (acceptedTotalPrice !== null || rejTotalPrice !== null)
+        ? Number(((acceptedTotalPrice || 0) + (rejTotalPrice || 0)).toFixed(2))
+        : null;
+      var netWeightG = Math.max(0, totalWeightG - rejWeightG);
+      var legacyPricePerKg = parseOptMoney(data.price_per_kg);
+      var derivedPricePerKg = (acceptedTotalPrice !== null && netWeightG > 0)
+        ? Number((acceptedTotalPrice / (netWeightG / 1000)).toFixed(2))
+        : legacyPricePerKg;
 
       var harvestId = nextSyncId(s, 'harvests');
-      var harvest = {
-        id: harvestId,
-        harvest_date: data.harvest_date,
-        size: data.size,
-        total_weight_g: totalWeightG,
-        rejected_count: rejCount,
-        rejected_weight_g: rejWeightG,
-        rejection_reason: String(data.rejection_reason || '').trim(),
-        price_per_kg: (data.price_per_kg !== null && data.price_per_kg !== undefined && data.price_per_kg !== '')
-          ? parseFloat(data.price_per_kg) : null,
-        buyer: String(data.buyer || '').trim(),
-        notes: String(data.notes || '').trim(),
-        created_at: new Date().toISOString()
-      };
-      s.harvests.push(harvest);
-
-      boxesToHarvest.forEach(function (b) {
+      var createdItems = [];
+      harvestEntries.forEach(function (x) {
+        var b = x.box;
         var ws = b.weights || [];
         var finalW = ws.length ? ws[ws.length - 1].weight_g : b.initial_weight_g;
-        s.harvest_items.push({
+        var itemObj = {
           id: nextSyncId(s, 'harvest_items'),
           harvest_id: harvestId,
           box_no: b.box_no,
           batch_no: b.batch_no || null,
-          size: b.size || data.size,
+          size: x.entry.size || b.size || data.size || null,
           species: b.species,
           sex: b.sex,
           stock_date: b.stock_date,
           initial_weight_g: b.initial_weight_g,
           final_weight_g: finalW,
           moult_count: b.moults ? b.moults.length : 0,
-          cost: b.cost !== null ? Number(b.cost) : null
-        });
+          cost: b.cost !== null ? Number(b.cost) : null,
+          outcome: x.entry.outcome === 'rejected' ? 'rejected' : 'accepted',
+          rejected: x.entry.outcome === 'rejected'
+        };
+        createdItems.push(itemObj);
+        s.harvest_items.push(itemObj);
 
         if (b.batch_no) delete s.batch_numbers_in_use[b.batch_no.toLowerCase()];
         delete s.boxes[b.box_no];
@@ -987,10 +1141,36 @@
         s.box_moves = s.box_moves.filter(function (mv) { return mv.box_no !== b.box_no; });
       });
 
+      var harvest = {
+        id: harvestId,
+        harvest_date: data.harvest_date,
+        size: data.size || summarizeItemsSize(createdItems, data.size),
+        total_weight_g: totalWeightG,
+        rejected_count: rejCount,
+        rejected_weight_g: rejWeightG,
+        rejected_size: String(data.rejected_size || '').trim(),
+        rejection_reason: String(data.rejection_reason || '').trim(),
+        size_pricing: sizePricing,
+        accepted_total_price: acceptedTotalPrice,
+        rejected_total_price: rejTotalPrice,
+        total_price: totalPrice,
+        price_per_kg: derivedPricePerKg,
+        returned_count: returnedEntries.length,
+        returned_boxes: returnedEntries.map(function (x) { return x.box.box_no; }),
+        buyer: resolveAndSavePartyName(s, 'buyer_history', s.harvests, 'buyer', data.buyer),
+        notes: String(data.notes || '').trim(),
+        created_at: new Date().toISOString()
+      };
+      s.harvests.push(harvest);
+
       persistStore();
       var packedHarv = packHarvestEntity(s, harvestId);
       if (packedHarv) queueSyncOp('harvest', harvestId, false, packedHarv);
-      boxesToHarvest.forEach(function (b) { queueSyncOp('box', b.box_no, true, { box_no: b.box_no }); });
+      harvestEntries.forEach(function (x) { queueSyncOp('box', x.box.box_no, true, { box_no: x.box.box_no }); });
+      returnedEntries.forEach(function (x) {
+        var packedRet = packBoxEntity(s, x.box.box_no);
+        if (packedRet) queueSyncOp('box', x.box.box_no, false, packedRet);
+      });
       return assembleHarvest(harvest);
     },
 
@@ -1001,29 +1181,235 @@
       var h = s.harvests.find(function (x) { return x.id === hid; });
       if (!h) throw new Error('Harvest record not found');
 
+      function shortSizeLabelU(sz) {
+        var map = {
+          'Jumbo / XXL': 'XXL',
+          'Extra Large (XL)': 'XL',
+          'Big / Large (L)': 'L',
+          'Medium (M)': 'M',
+          'Local / Small (GL)': 'GL'
+        };
+        return map[sz] || sz || 'Ungraded';
+      }
+
+      function summarizeItemsSizeU(items, fallbackSize) {
+        if (!items || !items.length) return fallbackSize || 'Mixed';
+        var counts = {};
+        items.forEach(function (it) {
+          var sz = it.size || fallbackSize || 'Ungraded';
+          counts[sz] = (counts[sz] || 0) + 1;
+        });
+        var keys = Object.keys(counts);
+        if (keys.length === 1) return keys[0];
+        return keys.map(function (k) { return counts[k] + ' ' + shortSizeLabelU(k); }).join(', ');
+      }
+
+      function parseOptMoneyU(v) {
+        if (v === null || v === undefined || v === '') return null;
+        var n = parseFloat(v);
+        if (isNaN(n) || n < 0) throw new Error('Price cannot be negative');
+        return Number(n.toFixed(2));
+      }
+
+      function cleanSizePricingU(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        var out = {};
+        var hasAny = false;
+        Object.keys(raw).forEach(function (k) {
+          var row = raw[k];
+          if (!row) return;
+          var wg = Math.max(0, parseInt(row.weight_g, 10) || 0);
+          var tp = parseOptMoneyU(row.total_price);
+          out[k] = { weight_g: wg, total_price: tp };
+          hasAny = true;
+        });
+        return hasAny ? out : null;
+      }
+
+      var curItems = (s.harvest_items || []).filter(function (i) { return i.harvest_id === hid; });
+      var returnedBoxNums = [];
+      var itemsToReturn = [];
+
+      if (Array.isArray(patch.items)) {
+        var seenBoxes = {};
+        patch.items.forEach(function (pIt) {
+          var item = curItems.find(function (x) {
+            return (pIt.id && x.id === pIt.id) || (pIt.box_no && x.box_no === parseInt(pIt.box_no, 10));
+          });
+          if (!item) return;
+          if (pIt.outcome === 'returned') {
+            var targetBox = parseInt(pIt.return_box_no || item.box_no, 10);
+            if (isNaN(targetBox) || targetBox < 1 || targetBox > 1000) {
+              throw new Error('Choose a valid empty box number to return crab from Box ' + item.box_no);
+            }
+            if (s.boxes[targetBox]) {
+              throw new Error('Box ' + targetBox + ' is already occupied. Pick an empty box.');
+            }
+            if (seenBoxes[targetBox]) {
+              throw new Error('Two returned crabs cannot go into the same Box ' + targetBox);
+            }
+            seenBoxes[targetBox] = true;
+            itemsToReturn.push({ item: item, targetBox: targetBox, size: pIt.size || item.size });
+          }
+        });
+
+        // Apply kept items updates
+        patch.items.forEach(function (pIt) {
+          if (pIt.outcome === 'returned') return;
+          var item = curItems.find(function (x) {
+            return (pIt.id && x.id === pIt.id) || (pIt.box_no && x.box_no === parseInt(pIt.box_no, 10));
+          });
+          if (!item) return;
+          if (pIt.size !== undefined) item.size = pIt.size || item.size;
+          if (pIt.outcome !== undefined) {
+            item.outcome = pIt.outcome === 'rejected' ? 'rejected' : 'accepted';
+            item.rejected = item.outcome === 'rejected';
+          }
+        });
+
+        // Restore returned crabs into growing boxes
+        var usedBatch = getUsedBatchMap(null, null);
+        itemsToReturn.forEach(function (ret) {
+          var it = ret.item;
+          var bn = it.batch_no || null;
+          if (bn && usedBatch[bn.toLowerCase()]) bn = null;
+          if (bn) {
+            usedBatch[bn.toLowerCase()] = 'Box ' + ret.targetBox;
+            s.batch_numbers_in_use[bn.toLowerCase()] = true;
+          }
+          var initW = parseInt(it.initial_weight_g || it.final_weight_g, 10) || 100;
+          var finalW = parseInt(it.final_weight_g, 10) || initW;
+          var stockDate = it.stock_date || h.harvest_date || new Date().toISOString().slice(0, 10);
+          s.boxes[ret.targetBox] = {
+            box_no: ret.targetBox,
+            status: 'growing',
+            size: ret.size || null,
+            species: it.species || DEFAULT_SPECIES[0],
+            sex: it.sex || null,
+            batch_no: bn,
+            cost: (it.cost !== null && it.cost !== undefined) ? Number(it.cost) : null,
+            source: '',
+            stock_date: stockDate,
+            initial_weight_g: initW,
+            expected_days: null,
+            end_date: null,
+            notes: 'Returned from harvest (' + (h.harvest_date || '') + ')',
+            updated_at: new Date().toISOString()
+          };
+          s.box_weights = (s.box_weights || []).filter(function (w) { return w.box_no !== ret.targetBox; });
+          if (finalW > 0 && finalW !== initW) {
+            s.box_weights.push({
+              id: nextSyncId(s, 'box_weights'),
+              box_no: ret.targetBox,
+              weighed_on: h.harvest_date || new Date().toISOString().slice(0, 10),
+              weight_g: finalW
+            });
+          }
+          s.harvest_items = s.harvest_items.filter(function (x) { return x.id !== it.id; });
+          returnedBoxNums.push(ret.targetBox);
+        });
+      }
+
+      var remainingItems = (s.harvest_items || []).filter(function (i) { return i.harvest_id === hid; });
+      if (Array.isArray(patch.items) && remainingItems.length === 0) {
+        s.harvests = s.harvests.filter(function (x) { return x.id !== hid; });
+        s.harvest_files = (s.harvest_files || []).filter(function (f) { return f.harvest_id !== hid; });
+        persistStore();
+        queueSyncOp('harvest', hid, true, { id: hid });
+        returnedBoxNums.forEach(function (bno) {
+          var packedRet = packBoxEntity(s, bno);
+          if (packedRet) queueSyncOp('box', bno, false, packedRet);
+        });
+        return { deleted: true, returned_only: true, returned_boxes: returnedBoxNums };
+      }
+
       if (patch.harvest_date) h.harvest_date = patch.harvest_date;
-      if (patch.size) h.size = patch.size;
       if (patch.total_weight_g !== undefined) {
         var tw = parseInt(patch.total_weight_g, 10);
         if (isNaN(tw) || tw <= 0) throw new Error('Total weight must be positive');
         h.total_weight_g = tw;
       }
-      if (patch.rejected_count !== undefined) h.rejected_count = Math.max(0, parseInt(patch.rejected_count, 10) || 0);
+      if (patch.rejected_count !== undefined) {
+        h.rejected_count = Math.max(0, parseInt(patch.rejected_count, 10) || 0);
+      }
+      if (remainingItems.length > 0 && h.rejected_count > remainingItems.length) {
+        throw new Error('Rejected crabs cannot exceed harvested crabs');
+      }
       if (patch.rejected_weight_g !== undefined) {
-        var rw = Math.max(0, parseInt(patch.rejected_weight_g, 10) || 0);
-        if (rw > h.total_weight_g) throw new Error('Rejected weight cannot exceed total weight');
-        h.rejected_weight_g = rw;
+        h.rejected_weight_g = Math.max(0, parseInt(patch.rejected_weight_g, 10) || 0);
       }
+      if ((h.rejected_weight_g || 0) > (h.total_weight_g || 0)) {
+        throw new Error('Rejected weight cannot exceed total weight');
+      }
+      if (patch.rejected_size !== undefined) h.rejected_size = String(patch.rejected_size || '').trim();
       if (patch.rejection_reason !== undefined) h.rejection_reason = String(patch.rejection_reason || '').trim();
-      if (patch.price_per_kg !== undefined) {
-        h.price_per_kg = (patch.price_per_kg !== null && patch.price_per_kg !== '') ? parseFloat(patch.price_per_kg) : null;
+
+      if (patch.size !== undefined) {
+        h.size = patch.size || summarizeItemsSizeU(remainingItems, h.size);
+      } else if (Array.isArray(patch.items)) {
+        h.size = summarizeItemsSizeU(remainingItems, h.size);
       }
-      if (patch.buyer !== undefined) h.buyer = String(patch.buyer || '').trim();
+
+      if (patch.size_pricing !== undefined) {
+        h.size_pricing = cleanSizePricingU(patch.size_pricing);
+      }
+      if (patch.rejected_total_price !== undefined) {
+        h.rejected_total_price = parseOptMoneyU(patch.rejected_total_price);
+      }
+
+      var hasExplicitPricing = patch.size_pricing !== undefined || patch.accepted_total_price !== undefined || patch.total_price !== undefined || patch.rejected_total_price !== undefined;
+      if (hasExplicitPricing || patch.total_weight_g !== undefined || patch.rejected_weight_g !== undefined) {
+        if (h.size_pricing) {
+          var anySp = false;
+          var sumSp = 0;
+          Object.keys(h.size_pricing).forEach(function (k) {
+            if (h.size_pricing[k] && h.size_pricing[k].total_price !== null && h.size_pricing[k].total_price !== undefined) {
+              anySp = true;
+              sumSp += Number(h.size_pricing[k].total_price) || 0;
+            }
+          });
+          h.accepted_total_price = anySp ? Number(sumSp.toFixed(2)) : null;
+        } else if (patch.accepted_total_price !== undefined) {
+          h.accepted_total_price = parseOptMoneyU(patch.accepted_total_price);
+        } else if (patch.total_price !== undefined) {
+          h.accepted_total_price = parseOptMoneyU(patch.total_price);
+        }
+
+        if (h.accepted_total_price !== undefined || h.rejected_total_price !== undefined) {
+          if (h.accepted_total_price !== null && h.accepted_total_price !== undefined || (h.rejected_total_price !== null && h.rejected_total_price !== undefined)) {
+            h.total_price = Number(((Number(h.accepted_total_price) || 0) + (Number(h.rejected_total_price) || 0)).toFixed(2));
+          } else {
+            h.total_price = null;
+          }
+        }
+        var netUpdG = Math.max(0, (h.total_weight_g || 0) - (h.rejected_weight_g || 0));
+        if (h.accepted_total_price !== null && h.accepted_total_price !== undefined && netUpdG > 0) {
+          h.price_per_kg = Number((h.accepted_total_price / (netUpdG / 1000)).toFixed(2));
+        } else if (patch.price_per_kg !== undefined) {
+          h.price_per_kg = parseOptMoneyU(patch.price_per_kg);
+        } else if (h.size_pricing && h.accepted_total_price === null) {
+          h.price_per_kg = null;
+        }
+      } else if (patch.price_per_kg !== undefined) {
+        h.price_per_kg = parseOptMoneyU(patch.price_per_kg);
+      }
+
+      if (returnedBoxNums.length) {
+        h.returned_count = (h.returned_count || 0) + returnedBoxNums.length;
+        h.returned_boxes = (h.returned_boxes || []).concat(returnedBoxNums);
+      }
+      if (patch.buyer !== undefined) {
+        h.buyer = resolveAndSavePartyName(s, 'buyer_history', s.harvests, 'buyer', patch.buyer);
+      }
       if (patch.notes !== undefined) h.notes = String(patch.notes || '').trim();
 
       persistStore();
       var packedUpdH = packHarvestEntity(s, hid);
       if (packedUpdH) queueSyncOp('harvest', hid, false, packedUpdH);
+      returnedBoxNums.forEach(function (bno) {
+        var packedRet = packBoxEntity(s, bno);
+        if (packedRet) queueSyncOp('box', bno, false, packedRet);
+      });
       return assembleHarvest(h);
     },
 
@@ -1091,9 +1477,22 @@
       var s = loadStoreSync();
       var hMap = {};
       (s.harvests || []).forEach(function (h) { hMap[h.id] = h; });
-      var lotSums = {};
+      var lotMeta = {};
       (s.harvest_items || []).forEach(function (item) {
-        lotSums[item.harvest_id] = (lotSums[item.harvest_id] || 0) + (item.final_weight_g || 0);
+        if (!lotMeta[item.harvest_id]) {
+          lotMeta[item.harvest_id] = { sumAll: 0, sumAcc: 0, sumRej: 0, hasItemFlags: false, bySizeAcc: {} };
+        }
+        var lm = lotMeta[item.harvest_id];
+        var w = item.final_weight_g || 0;
+        lm.sumAll += w;
+        if (item.rejected || item.outcome === 'rejected') {
+          lm.hasItemFlags = true;
+          lm.sumRej += w;
+        } else {
+          lm.sumAcc += w;
+          var sz = item.size || 'Ungraded';
+          lm.bySizeAcc[sz] = (lm.bySizeAcc[sz] || 0) + w;
+        }
       });
 
       var out = [];
@@ -1101,13 +1500,48 @@
         if (!item.batch_no) return;
         var h = hMap[item.harvest_id];
         if (!h) return;
-        var sumW = lotSums[h.id] || 0;
+        var lm = lotMeta[h.id] || { sumAll: 0, sumAcc: 0, sumRej: 0, hasItemFlags: false, bySizeAcc: {} };
         var sell = null, prof = null;
-        if (h.price_per_kg !== null && h.price_per_kg !== undefined && sumW > 0) {
+        var itemW = item.final_weight_g || 0;
+        var isRej = !!(item.rejected || item.outcome === 'rejected');
+
+        var hasTotalPrice = (h.total_price !== null && h.total_price !== undefined);
+        var hasLegacyRate = (h.price_per_kg !== null && h.price_per_kg !== undefined);
+
+        if ((hasTotalPrice || hasLegacyRate) && lm.sumAll > 0) {
           var netW = Math.max(0, (h.total_weight_g || 0) - (h.rejected_weight_g || 0));
-          var lotRev = h.price_per_kg * (netW / 1000);
-          sell = Number(((lotRev * item.final_weight_g) / sumW).toFixed(2));
-          if (item.cost !== null && item.cost !== undefined) {
+          var accRev = (h.accepted_total_price !== null && h.accepted_total_price !== undefined)
+            ? Number(h.accepted_total_price)
+            : (hasTotalPrice ? Number(h.total_price) : (h.price_per_kg * (netW / 1000)));
+          var rejRev = (h.rejected_total_price !== null && h.rejected_total_price !== undefined)
+            ? Number(h.rejected_total_price) : 0;
+
+          if (lm.hasItemFlags) {
+            if (isRej) {
+              sell = lm.sumRej > 0 ? Number(((rejRev * itemW) / lm.sumRej).toFixed(2)) : 0;
+            } else {
+              var szKey = item.size || 'Ungraded';
+              var spRow = h.size_pricing && h.size_pricing[szKey];
+              if (spRow && spRow.total_price !== null && spRow.total_price !== undefined && (lm.bySizeAcc[szKey] || 0) > 0) {
+                sell = Number(((Number(spRow.total_price) * itemW) / lm.bySizeAcc[szKey]).toFixed(2));
+              } else if (lm.sumAcc > 0) {
+                sell = Number(((accRev * itemW) / lm.sumAcc).toFixed(2));
+              }
+            }
+          } else {
+            var szKeyB = item.size || 'Ungraded';
+            var spRowB = h.size_pricing && h.size_pricing[szKeyB];
+            if (spRowB && spRowB.total_price !== null && spRowB.total_price !== undefined && (lm.bySizeAcc[szKeyB] || 0) > 0) {
+              var baseShare = (Number(spRowB.total_price) * itemW) / lm.bySizeAcc[szKeyB];
+              var rejShare = (rejRev > 0 && lm.sumAll > 0) ? ((rejRev * itemW) / lm.sumAll) : 0;
+              sell = Number((baseShare + rejShare).toFixed(2));
+            } else {
+              var lotRev = accRev + rejRev;
+              sell = Number(((lotRev * itemW) / lm.sumAll).toFixed(2));
+            }
+          }
+
+          if (sell !== null && item.cost !== null && item.cost !== undefined) {
             prof = Number((sell - item.cost).toFixed(2));
           }
         }

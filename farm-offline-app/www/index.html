@@ -135,13 +135,24 @@
             <h3>💰 Revenue, Cost &amp; Net Profit</h3>
             <p class="muted" id="dash-rev-sub">Harvest sales vs. crab cost</p>
           </div>
-          <div class="dash-legend">
-            <span><i style="background:#0284c7"></i>Revenue</span>
-            <span><i style="background:#94a3b8"></i>Cost</span>
-            <span><i style="background:#16a34a"></i>Profit</span>
+          <div class="dash-rev-head-r">
+            <div class="dash-legend">
+              <span><i style="background:#0284c7"></i>Revenue</span>
+              <span><i style="background:#94a3b8"></i>Cost</span>
+              <span><i style="background:#16a34a"></i>Profit</span>
+            </div>
+            <div class="dash-zoom-bar" id="dash-rev-zoom" role="group" aria-label="Chart zoom controls">
+              <button type="button" class="dash-zbtn" id="dash-rev-zout" title="Zoom out" aria-label="Zoom out">−</button>
+              <button type="button" class="dash-zbtn active" data-zoom="1">1×</button>
+              <button type="button" class="dash-zbtn" data-zoom="1.5">1.5×</button>
+              <button type="button" class="dash-zbtn" data-zoom="2">2×</button>
+              <button type="button" class="dash-zbtn" data-zoom="3">3×</button>
+              <button type="button" class="dash-zbtn" id="dash-rev-zin" title="Zoom in" aria-label="Zoom in">+</button>
+            </div>
           </div>
         </div>
-        <div class="dash-chart-box" id="dash-rev-chart"></div>
+        <div class="dash-chart-box dash-rev-scroll" id="dash-rev-chart"></div>
+        <div class="dash-rev-detail" id="dash-rev-detail" hidden></div>
       </article>
 
       <!-- Chart 2: Dead Crabs & Survival -->
@@ -502,26 +513,6 @@
         </div>
       </div>
     </div>
-    <div>
-      <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);margin:14px 0 8px">Out-of-range readings</h3>
-      <div class="tablewrap">
-        <table class="t" style="min-width:480px">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Sensor</th>
-              <th>Reading</th>
-            </tr>
-          </thead>
-          <tbody id="alerts"></tbody>
-        </table>
-      </div>
-    </div>
-    <details class="info" style="margin-top:10px">
-      <summary>IoT Device & CSV Integration</summary>
-      <p>IoT sensors and controllers can post readings directly to <code>POST /api/monitor/readings</code> with JSON payload: <code>{"time": "2026-11-23T12:00:00", "temp": 28.5, "ph": 8.0, "source": "Tank 1"}</code>.</p>
-      <p>You can also import CSV files exported from your logger with headers: <code>time,sensor,temp,ph</code>.</p>
-    </details>
   </section>
 
   <!-- 5. INFO & COMMUNITY CHAT VIEW -->
@@ -734,7 +725,7 @@
       </div>
     </div>
     <div class="field" id="size-field" hidden>
-      <label class="lbl" for="f-size-btn">Current crab size <small>(required for Harvest)</small></label>
+      <label class="lbl" for="f-size-btn">Current crab size <small>(optional)</small></label>
       <select id="f-size" hidden>
         <option value="">Select size</option>
         <option value="Local / Small (GL)">Local / Small (GL)</option>
@@ -759,7 +750,7 @@
         <input id="f-w0" type="number" inputmode="decimal" min="0" step="0.001" placeholder="e.g. 0.085">
       </div>
       <div class="field">
-        <label class="lbl" for="f-date">Stocking date <small>(age starts here)</small></label>
+        <label class="lbl" for="f-date">Stocking date</label>
         <input id="f-date" type="date">
       </div>
       <div class="field full">
@@ -824,7 +815,13 @@
     <div class="fields">
       <div class="field full">
         <label class="lbl" for="rc-seller">Seller</label>
-        <input id="rc-seller" type="text" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="e.g. Kochi Fish Co">
+        <div class="party-dd" id="rc-seller-dd">
+          <div class="party-dd-wrap">
+            <input id="rc-seller" type="text" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="e.g. Kochi Fish Co">
+            <button type="button" class="party-dd-toggle" id="rc-seller-toggle" aria-label="Show saved sellers" aria-expanded="false">▾</button>
+          </div>
+          <div class="party-dd-menu" id="rc-seller-menu" role="listbox" hidden></div>
+        </div>
       </div>
       <div class="field">
         <label class="lbl" for="rc-date">Received on</label>
@@ -860,7 +857,7 @@
   <div class="card wide" role="dialog" aria-modal="true" aria-labelledby="mv-title">
     <h2 id="mv-title">Move to boxes</h2>
     <div class="field">
-      <label class="lbl" for="mv-date">Stocking date <small>(age starts here)</small></label>
+      <label class="lbl" for="mv-date">Stocking date</label>
       <input id="mv-date" type="date">
     </div>
     <div class="tablewrap">
@@ -944,7 +941,7 @@
 
 <!-- LOG / EDIT HARVEST MODAL -->
 <div class="modal" id="harvest-modal" hidden>
-  <div class="card" role="dialog" aria-modal="true" aria-labelledby="h-title">
+  <div class="card wide" role="dialog" aria-modal="true" aria-labelledby="h-title">
     <h2 id="h-title">Log harvest</h2>
     <div class="fields">
       <div class="field">
@@ -952,56 +949,114 @@
         <input id="h-date" type="date">
       </div>
       <div class="field">
-        <label class="lbl" for="h-grade-btn">Crab size</label>
-        <select id="h-grade" hidden>
-          <option value="">Select size</option>
-          <option value="Local / Small (GL)">Local / Small (GL)</option>
-          <option value="Medium (M)">Medium (M)</option>
-          <option value="Big / Large (L)">Big / Large (L)</option>
-          <option value="Extra Large (XL)">Extra Large (XL)</option>
-          <option value="Jumbo / XXL">Jumbo / XXL</option>
-        </select>
-        <div class="size-dd" id="h-grade-dd">
-          <button type="button" class="size-dd-btn" id="h-grade-btn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="size-dd-val">Select size</span>
-            <span class="size-dd-chev" aria-hidden="true">▾</span>
-          </button>
-          <div class="size-dd-menu" id="h-grade-menu" role="listbox" hidden></div>
+        <label class="lbl" for="h-buyer">Buyer</label>
+        <div class="party-dd" id="h-buyer-dd">
+          <div class="party-dd-wrap">
+            <input id="h-buyer" type="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="e.g. Oceanic Exports">
+            <button type="button" class="party-dd-toggle" id="h-buyer-toggle" aria-label="Show saved buyers" aria-expanded="false">▾</button>
+          </div>
+          <div class="party-dd-menu" id="h-buyer-menu" role="listbox" hidden></div>
         </div>
       </div>
       <div class="field full">
         <div class="pick-head">
-          <span class="lbl" id="h-boxes-lbl">Boxes in Harvest status</span>
+          <span class="lbl" id="h-boxes-lbl">Boxes in Harvest status <small>(group together · set size &amp; outcome)</small></span>
           <span id="h-pick-actions">
-            <button type="button" class="btn small ghost" id="h-all">Select all</button>
+            <button type="button" class="btn small ghost" id="h-pick-all">Select all</button>
             <button type="button" class="btn small ghost" id="h-none">Clear</button>
           </span>
         </div>
-        <div class="pick" id="h-boxes" role="group" aria-labelledby="h-boxes-lbl"></div>
+        <div class="h-box-tools" id="h-box-tools" hidden>
+          <input id="h-box-search" type="search" inputmode="decimal" placeholder="Weight kg (e.g. 0.8 or 0.5-1)" aria-label="Search boxes by weight in kg">
+          <button type="button" class="btn small ghost h-tool-btn" id="h-bulk-toggle" aria-expanded="false">
+            <svg class="h-tool-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M2 3.5A1.5 1.5 0 0 1 3.5 2h4.38a1.5 1.5 0 0 1 1.06.44l4.62 4.62a1.5 1.5 0 0 1 0 2.12l-4.38 4.38a1.5 1.5 0 0 1-2.12 0L2.44 8.94A1.5 1.5 0 0 1 2 7.88V3.5zm3 2a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"/></svg>
+            <span class="h-tool-lbl">Bulk tag</span>
+          </button>
+          <button type="button" class="btn small ghost h-tool-btn" id="h-view-toggle" aria-pressed="false">
+            <svg class="h-tool-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M2 3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v2.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3zm0 6.5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9.5z"/></svg>
+            <span class="h-tool-lbl">Cards view</span>
+          </button>
+        </div>
+        <div class="h-box-filters" id="h-box-filters" hidden>
+          <button type="button" class="chip small" data-hf="all" aria-pressed="true">All</button>
+          <button type="button" class="chip small" data-hf="accepted" aria-pressed="false">Accept</button>
+          <button type="button" class="chip small" data-hf="rejected" aria-pressed="false">Reject</button>
+          <button type="button" class="chip small" data-hf="returned" aria-pressed="false">Back to Box</button>
+          <button type="button" class="chip small" data-hf="unsized" aria-pressed="false">Unsized</button>
+        </div>
+        <div class="h-bulk-bar" id="h-bulk-bar" hidden>
+          <div class="h-bulk-row">
+            <input id="h-bulk-count" type="number" inputmode="numeric" min="1" step="1" placeholder="Count (all visible if blank)" aria-label="Count of crabs to tag">
+            <select id="h-bulk-size" aria-label="Size for bulk tag">
+              <option value="Jumbo / XXL">XXL · Jumbo</option>
+              <option value="Extra Large (XL)">XL · Extra Large</option>
+              <option value="Big / Large (L)">L · Large</option>
+              <option value="Medium (M)">M · Medium</option>
+              <option value="Local / Small (GL)">GL · Small</option>
+            </select>
+            <button type="button" class="btn small primary" id="h-bulk-apply-sz">Set size</button>
+          </div>
+          <div class="h-bulk-outcomes">
+            <span class="muted" style="font-size:11.5px">Set filtered:</span>
+            <button type="button" class="btn small ghost" data-bulk-out="accepted">Accept</button>
+            <button type="button" class="btn small ghost" data-bulk-out="rejected">Reject</button>
+            <button type="button" class="btn small ghost" data-bulk-out="returned">Back to Box</button>
+          </div>
+        </div>
+        <div class="h-focus-bar" id="h-focus-bar" hidden></div>
+        <div class="h-crab-list" id="h-boxes" role="group" aria-labelledby="h-boxes-lbl"></div>
       </div>
-      <div class="field">
-        <label class="lbl" for="h-g">Total weight <small>(kg)</small></label>
+      <div class="field full">
+        <label class="lbl" for="h-g">Total weight <small>(kg gross)</small></label>
         <input id="h-g" type="number" inputmode="decimal" min="0" step="0.001">
       </div>
-      <div class="field">
-        <label class="lbl" for="h-price">Price <small>(&#8377; per kg)</small></label>
-        <input id="h-price" type="number" inputmode="decimal" min="0" step="1">
+      <div class="field full" id="h-size-prices-wrap">
+        <div class="pick-head" style="margin-bottom:6px">
+          <span class="lbl">Payment by size &amp; weight <small>(Total price &#8377; required per size)</small></span>
+        </div>
+        <div class="h-size-price-list" id="h-size-prices"></div>
+        <input id="h-price" type="hidden">
       </div>
-      <div class="field">
-        <label class="lbl" for="h-rej-count">Rejected crabs <small>(optional)</small></label>
-        <input id="h-rej-count" type="number" inputmode="numeric" min="0" step="1" placeholder="0">
-      </div>
-      <div class="field">
-        <label class="lbl" for="h-rej-g">Rejected weight <small>(kg, optional)</small></label>
-        <input id="h-rej-g" type="number" inputmode="decimal" min="0" step="0.001" placeholder="0">
-      </div>
-      <div class="field full">
-        <label class="lbl" for="h-rej-reason">Rejection reason <small>(optional)</small></label>
-        <input id="h-rej-reason" type="text" placeholder="e.g. Damaged claw, soft shell, dead">
-      </div>
-      <div class="field full">
-        <label class="lbl" for="h-buyer">Buyer</label>
-        <input id="h-buyer" type="text" placeholder="e.g. Oceanic Exports">
+      <div class="field full h-rej-panel">
+        <div class="pick-head" style="margin-bottom:6px">
+          <span class="lbl">Rejected crabs &amp; B-grade price <small>(price optional · auto-fills when marked Rejected)</small></span>
+        </div>
+        <div class="h-rej-grid">
+          <div>
+            <label class="lbl" for="h-rej-count">Rejected crabs</label>
+            <input id="h-rej-count" type="number" inputmode="numeric" min="0" step="1" placeholder="0">
+          </div>
+          <div>
+            <label class="lbl" for="h-rej-g">Rejected weight <small>(kg)</small></label>
+            <input id="h-rej-g" type="number" inputmode="decimal" min="0" step="0.001" placeholder="0">
+          </div>
+          <div>
+            <label class="lbl" for="h-rej-price">Rejected B-grade <small>(&#8377; total)</small></label>
+            <input id="h-rej-price" type="number" inputmode="decimal" min="0" step="1" placeholder="0">
+          </div>
+        </div>
+        <div style="margin-top:8px">
+          <label class="lbl" for="h-rej-size">Rejected from size <small>(deducts from size card)</small></label>
+          <select id="h-rej-size">
+            <option value="">Mixed (auto-deduct across sizes)</option>
+            <option value="Jumbo / XXL">Jumbo / XXL</option>
+            <option value="Extra Large (XL)">Extra Large (XL)</option>
+            <option value="Big / Large (L)">Big / Large (L)</option>
+            <option value="Medium (M)">Medium (M)</option>
+            <option value="Local / Small (GL)">Local / Small (GL)</option>
+          </select>
+        </div>
+        <div class="h-reason-chips" id="h-rej-chips">
+          <button type="button" class="chip small" data-reason="Not mud yet">Not mud yet</button>
+          <button type="button" class="chip small" data-reason="Scratches">Scratches</button>
+          <button type="button" class="chip small" data-reason="Size issue">Size issue</button>
+          <button type="button" class="chip small" data-reason="Missing claw">Missing claw</button>
+          <button type="button" class="chip small" data-reason="Dead">Dead</button>
+        </div>
+        <div style="margin-top:6px">
+          <label class="lbl" for="h-rej-reason">Rejection reason <small>(optional)</small></label>
+          <input id="h-rej-reason" type="text" placeholder="e.g. Damaged claw, scratches, not mud yet">
+        </div>
       </div>
       <div class="field full">
         <label class="lbl" for="h-notes">Notes</label>
@@ -1216,6 +1271,20 @@
         <button type="submit" class="btn primary" id="chat-nick-save">Save &amp; Continue</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- DEAD CRAB CONFIRMATION MODAL -->
+<div class="modal" id="dead-confirm-modal" hidden style="z-index:120">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="dc-title">
+    <h2 id="dc-title">Mark crab as Dead?</h2>
+    <p class="muted" id="dc-sub" style="margin:0;font-size:13px;line-height:1.45"></p>
+    <div id="dc-meta" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:13px;line-height:1.5"></div>
+    <div class="actions" style="flex-wrap:wrap;gap:8px;justify-content:flex-end">
+      <button type="button" class="btn" id="dc-cancel">Cancel</button>
+      <button type="button" class="btn" id="dc-keep">Keep as Dead in box</button>
+      <button type="button" class="btn danger" id="dc-clear">Empty box &amp; save data</button>
+    </div>
   </div>
 </div>
 
