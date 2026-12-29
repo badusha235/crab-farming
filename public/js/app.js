@@ -608,7 +608,9 @@
   }
 
   function renderBoxMoults() {
-    var host = $('#moults'); host.textContent = '';
+    var host = $('#moults');
+    if (!host) return;
+    host.textContent = '';
     var d = S.draftBox;
     if (!d.moults || !d.moults.length) {
       var p = document.createElement('span'); p.className = 'muted'; p.textContent = 'None recorded';
