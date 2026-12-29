@@ -1073,7 +1073,9 @@
   }
 
   function renderBoxMoults() {
-    var host = $('#moults'); host.textContent = '';
+    var host = $('#moults');
+    if (!host) return;
+    host.textContent = '';
     var d = S.draftBox;
     if (!d.moults || !d.moults.length) {
       var p = document.createElement('span'); p.className = 'muted'; p.textContent = 'None recorded';
@@ -1166,6 +1168,14 @@
     if (!d.initial_weight_g || d.initial_weight_g <= 0) {
       toast('Enter the initial weight in kg (must be greater than 0).');
       $('#f-w0').focus(); return;
+    }
+    if (d.initial_weight_g > 10000000) {
+      toast('Initial weight must be 10,000 kg or less.');
+      $('#f-w0').focus(); return;
+    }
+    if (d.expected_days && d.expected_days > 3650) {
+      toast('Expected days must be 3650 or less.');
+      $('#f-exp-days').focus(); return;
     }
     if (!d.stock_date) {
       toast('Pick the stocking date.'); $('#f-date').focus(); return;
@@ -1940,8 +1950,12 @@
 
       var g = kgToG(r.g);
       if (g === null || g <= 0) { toast('Enter valid weight for crab ' + (i + 1)); return; }
+      if (g > 10000000) { toast('Weight must be 10,000 kg or less for crab ' + (i + 1)); return; }
       var p = num(r.price);
       if (p !== null && p < 0) { toast('Price cannot be negative for crab ' + (i + 1)); return; }
+      if (p !== null && p > 100000000) { toast('Price is too large for crab ' + (i + 1)); return; }
+      var ed = parseInt(r.expDays, 10);
+      if (r.expDays !== '' && (!isFinite(ed) || ed > 3650)) { toast('Expected days must be 3650 or less for crab ' + (i + 1)); return; }
     }
 
     var crabsPayload = RC.rows.map(function (r) {
@@ -2006,7 +2020,9 @@
     if (!bn) { toast('Enter batch number.'); $('#cr-bn').focus(); return; }
     if (used[bn.toLowerCase()]) { toast('Batch number ' + bn + ' is already in use in ' + used[bn.toLowerCase()] + '.'); return; }
     if (g === null || g <= 0) { toast('Enter valid weight in kg.'); $('#cr-g').focus(); return; }
+    if (g > 10000000) { toast('Weight must be 10,000 kg or less.'); $('#cr-g').focus(); return; }
     if (p !== null && p < 0) { toast('Price cannot be negative.'); $('#cr-price').focus(); return; }
+    if (p !== null && p > 100000000) { toast('Price cannot exceed ₹10,00,00,000.'); $('#cr-price').focus(); return; }
 
     var patch = {
       batch_no: bn,
@@ -2914,6 +2930,8 @@
         var wKg = (sp.weight_g || 0) / 1000;
         if (sp.total_price !== null && sp.total_price !== undefined && wKg > 0) {
           rateLbl.textContent = fmtMoney(sp.total_price / wKg) + '/kg';
+        } else if (effCount <= 0) {
+          rateLbl.textContent = 'All rejected (₹0 ok)';
         } else {
           rateLbl.textContent = '₹ required *';
         }
@@ -2942,15 +2960,15 @@
 
       var prBox = document.createElement('div');
       var prLbl = document.createElement('label');
-      prLbl.textContent = 'Total price (₹) *';
+      prLbl.textContent = effCount <= 0 ? 'Total price (₹, optional)' : 'Total price (₹) *';
       var prInp = document.createElement('input');
       prInp.type = 'number';
       prInp.inputMode = 'decimal';
       prInp.min = '0';
       prInp.step = '1';
-      prInp.required = true;
+      prInp.required = effCount > 0;
       prInp.setAttribute('data-size-price', sz);
-      prInp.placeholder = 'Enter ₹ (required)';
+      prInp.placeholder = effCount <= 0 ? 'Optional (0 accepted)' : 'Enter ₹ (required)';
       prInp.title = 'Total price (₹) for ' + sz;
       prInp.value = (sp.total_price !== null && sp.total_price !== undefined) ? String(sp.total_price) : '';
       prBox.appendChild(prLbl);
@@ -3595,15 +3613,19 @@
 
     var sizePricingPayload = {};
     var accSizeSet = {};
-    acceptedEntries.forEach(function (e) { accSizeSet[e.size || 'Ungraded'] = true; });
+    acceptedEntries.forEach(function (e) {
+      var sz = e.size || 'Ungraded';
+      accSizeSet[sz] = (accSizeSet[sz] || 0) + 1;
+    });
     var acceptedCountAfterManual = Math.max(0, harvestedEntries.length - (S.hRejTouched ? rejC : acceptedEntries.length < harvestedEntries.length ? (harvestedEntries.length - acceptedEntries.length) : 0));
     var missingSize = null;
     var spError = null;
     if (acceptedCountAfterManual > 0) {
       Object.keys(accSizeSet).forEach(function (sz) {
+        var effSzCount = (S.hRejTouched && rejSize === sz && rejC > 0) ? Math.max(0, accSizeSet[sz] - rejC) : accSizeSet[sz];
         var sp = S.hSizePricing[sz];
         if (!sp || sp.total_price === null || sp.total_price === undefined) {
-          if (!missingSize) missingSize = sz;
+          if (effSzCount > 0 && !missingSize) missingSize = sz;
           return;
         }
         if (sp.total_price < 0) {
@@ -3721,12 +3743,13 @@
     var out = {};
     (S.readings || []).forEach(function (r) {
       var loc = r.source || 'Tank sensor';
-      var ms = new Date(r.recorded_at).getTime();
+      var ms = new Date(r.recorded_at || r.time).getTime();
       if (!isFinite(ms)) return;
+      var tVal = (r.temperature_c !== undefined && r.temperature_c !== null) ? r.temperature_c : r.temp;
       (out[loc] = out[loc] || []).push({
         t: ms,
-        temp: r.temperature_c,
-        ph: r.ph
+        temp: tVal !== undefined ? tVal : null,
+        ph: r.ph !== undefined ? r.ph : null
       });
     });
     Object.keys(out).forEach(function (k) {
@@ -4127,7 +4150,7 @@
     if (!cfg || !cfg.devices || !cfg.devices.length) return 'IOT-1001';
     var maxN = 1000;
     cfg.devices.forEach(function (d) {
-      var m = String(d.iotId || '').match(/(d+)$/);
+      var m = String(d.iotId || '').match(/(\d+)$/);
       if (m) maxN = Math.max(maxN, parseInt(m[1], 10) || 1000);
     });
     return 'IOT-' + (maxN + 1);
@@ -4707,6 +4730,7 @@
           cleanStatus.textContent = 'Flushing...';
           cleanStatus.className = 'control-status-pill running';
         }
+        if (getIotConfig()) sendIotCommand('clean', { running: true });
         toast('Full box jet cleaning started');
         liveTelemetryStream.cleanTimer = setInterval(function () {
           pct += 10;
@@ -4719,6 +4743,7 @@
               cleanStatus.textContent = 'Completed';
               cleanStatus.className = 'control-status-pill active';
             }
+            if (getIotConfig()) sendIotCommand('clean', { running: false });
             toast('Full box jet cleaning completed');
             setTimeout(resetCleanUI, 1500);
           }
@@ -4730,6 +4755,7 @@
           clearInterval(liveTelemetryStream.cleanTimer);
           liveTelemetryStream.cleanTimer = null;
         }
+        if (getIotConfig()) sendIotCommand('clean', { running: false });
         resetCleanUI();
         toast('Box jet cleaning stopped');
       });
@@ -6987,7 +7013,8 @@
           var res = await window.CrabApi.importReadings(readings);
           await loadData();
           renderMonitor();
-          toast('Imported ' + res.count + ' readings from CSV');
+          var impCnt = (res && res.imported !== undefined) ? res.imported : (res && res.count ? res.count : readings.length);
+          toast('Imported ' + impCnt + ' readings from CSV');
         } catch (err) {
           toast('Import failed: ' + err.message);
         }

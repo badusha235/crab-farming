@@ -241,10 +241,39 @@
     s.batch_numbers_in_use = map;
   }
 
+  function mergePartyHistoryLists(localArr, remoteArr) {
+    var byKey = {};
+    function ingest(arr) {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(function (raw) {
+        var clean = normPartyName(raw);
+        if (!clean) return;
+        var k = clean.toLowerCase();
+        var prev = byKey[k];
+        if (!prev) {
+          byKey[k] = clean;
+        } else {
+          var prevUpper = prev !== prev.toLowerCase();
+          var curUpper = clean !== clean.toLowerCase();
+          if (!prevUpper && curUpper) byKey[k] = clean;
+        }
+      });
+    }
+    ingest(remoteArr);
+    ingest(localArr);
+    return Object.keys(byKey).map(function (k) { return byKey[k]; }).slice(0, 100);
+  }
+
   function applyEntityToStore(s, entity, recId, deleted, data) {
     if (entity === 'settings') {
       if (!deleted && data && typeof data === 'object') {
-        s.settings = Object.assign({}, s.settings, data, { id: 1 });
+        var mergedSellers = mergePartyHistoryLists(s.settings && s.settings.seller_history, data.seller_history);
+        var mergedBuyers = mergePartyHistoryLists(s.settings && s.settings.buyer_history, data.buyer_history);
+        s.settings = Object.assign({}, s.settings, data, {
+          id: 1,
+          seller_history: mergedSellers,
+          buyer_history: mergedBuyers
+        });
       }
       return;
     }
@@ -386,6 +415,9 @@
       if (ec && ec.toLowerCase() !== lower) nextHist.push(ec);
     });
     s.settings[historyKey] = nextHist.slice(0, 100);
+    if (!matched) {
+      queueSyncOp('settings', '1', false, s.settings);
+    }
     return chosen;
   }
 
@@ -555,7 +587,12 @@
         if (usedMap[k]) throw new Error('Batch number ' + bn + ' is already used in ' + usedMap[k]);
         seen[k] = 1;
         var wg = parseInt(c.weight_g, 10);
-        if (isNaN(wg) || wg <= 0) throw new Error('Valid weight is required for crab ' + (i + 1));
+        if (isNaN(wg) || wg <= 0 || wg > 10000000) throw new Error('Valid weight (<= 10,000 kg) is required for crab ' + (i + 1));
+        if (c.price !== null && c.price !== undefined && c.price !== '') {
+          var pr = parseFloat(c.price);
+          if (isNaN(pr) || pr < 0) throw new Error('Price cannot be negative for crab ' + (i + 1));
+          if (pr > 100000000) throw new Error('Price is too large for crab ' + (i + 1));
+        }
       });
 
       var del = {
@@ -630,10 +667,19 @@
       }
       if (patch.weight_g !== undefined) {
         var wg = parseInt(patch.weight_g, 10);
-        if (isNaN(wg) || wg <= 0) throw new Error('Weight must be positive');
+        if (isNaN(wg) || wg <= 0 || wg > 10000000) throw new Error('Weight must be positive and <= 10,000 kg');
         crab.weight_g = wg;
       }
-      if (patch.price !== undefined) crab.price = (patch.price !== null && patch.price !== '') ? parseFloat(patch.price) : null;
+      if (patch.price !== undefined) {
+        if (patch.price !== null && patch.price !== '') {
+          var pVal = parseFloat(patch.price);
+          if (isNaN(pVal) || pVal < 0) throw new Error('Price cannot be negative');
+          if (pVal > 100000000) throw new Error('Price cannot exceed ₹10,00,00,000');
+          crab.price = pVal;
+        } else {
+          crab.price = null;
+        }
+      }
       if (patch.sex !== undefined) crab.sex = (patch.sex === 'M' || patch.sex === 'F') ? patch.sex : null;
       if (patch.species !== undefined) crab.species = patch.species;
       if (patch.notes !== undefined) crab.notes = String(patch.notes || '').trim();
@@ -1619,7 +1665,16 @@
       if (!payload || typeof payload !== 'object' || !payload.settings || !payload.boxes) {
         throw new Error('Invalid backup JSON file.');
       }
-      store = payload;
+      var defaults = createEmptyStore();
+      store = Object.assign({}, defaults, payload);
+      store.seq = Object.assign({}, defaults.seq, payload.seq || {});
+      store.settings = Object.assign({}, defaults.settings, payload.settings || {});
+      if (!Array.isArray(store.species) || !store.species.length) store.species = defaults.species;
+      ['deliveries', 'inventory_crabs', 'box_weights', 'box_moults', 'box_moves', 'harvests', 'harvest_items', 'harvest_files', 'monitor_readings', 'dead_logs'].forEach(function (k) {
+        if (!Array.isArray(store[k])) store[k] = [];
+      });
+      if (!store.boxes || typeof store.boxes !== 'object') store.boxes = {};
+      rebuildBatchNumbersMap(store);
       persistStore();
       return true;
     },
