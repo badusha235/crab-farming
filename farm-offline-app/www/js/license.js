@@ -14,6 +14,7 @@
   var LICENSE_CODE_KEY = 'crab_offline_license_code_v1';
   var LAST_SEEN_KEY = 'crab_offline_last_seen_ms_v1';
   var REVOKED_AT_KEY = 'crab_offline_revoked_at_ms_v1';
+  var PLAY_DEMO_DEVICE_ID = 'CRAB-PLAY-DEMO';
   var APP_VERSION_CODE = 14;
   var APP_VERSION_NAME = '1.5.9';
   // Production license & update server URL
@@ -127,8 +128,8 @@
 
       var payload = JSON.parse(bytesToUtf8(b64UrlToBytes(parts[0])));
       var myDevice = getDeviceId();
-      if (!payload || payload.d !== myDevice) {
-        return { valid: false, reason: 'This license code is for a different Device ID (' + (payload && payload.d ? payload.d : 'unknown') + ').' };
+      if (!payload || (payload.d !== myDevice && payload.d !== PLAY_DEMO_DEVICE_ID)) {
+        return { valid: false, reason: 'This access key is for a different Device ID (' + (payload && payload.d ? payload.d : 'unknown') + ').' };
       }
 
       if (payload.b) {
@@ -137,20 +138,20 @@
         if (blockIssuedMs > prevRevoked) {
           localStorage.setItem(REVOKED_AT_KEY, String(blockIssuedMs));
         }
-        return { valid: false, blocked: true, payload: payload, reason: 'Subscription blocked or revoked. Contact admin.' };
+        return { valid: false, blocked: true, payload: payload, reason: 'Workspace access suspended or revoked. Contact your farm administrator.' };
       }
 
       var revokedAtMs = parseInt(localStorage.getItem(REVOKED_AT_KEY) || '0', 10) || 0;
       var codeIssuedMs = Date.parse(payload.i) || 0;
       if (revokedAtMs > 0 && codeIssuedMs <= revokedAtMs) {
-        return { valid: false, blocked: true, payload: payload, reason: 'This license was revoked. Enter a new code generated after renewal.' };
+        return { valid: false, blocked: true, payload: payload, reason: 'This access key was revoked. Enter an updated key from your farm administrator.' };
       }
 
       var nowMs = Date.now();
       var lastSeen = parseInt(localStorage.getItem(LAST_SEEN_KEY) || '0', 10) || 0;
       if (lastSeen > 0 && nowMs + 60000 < lastSeen) {
         // Phone clock was turned backwards (>1 min tolerance for minor drift)
-        return { valid: false, clockTampered: true, payload: payload, reason: 'Device date was set backwards. Subscription expired — enter a new license.' };
+        return { valid: false, clockTampered: true, payload: payload, reason: 'Device date was set backwards. Access expired — enter an updated key from your farm administrator.' };
       }
       if (nowMs > lastSeen) {
         localStorage.setItem(LAST_SEEN_KEY, String(nowMs));
@@ -158,7 +159,7 @@
 
       var expMs = Date.parse(payload.e);
       if (!isFinite(expMs) || nowMs > expMs) {
-        return { valid: false, expired: true, payload: payload, reason: 'Subscription expired, contact admin.' };
+        return { valid: false, expired: true, payload: payload, reason: 'Access expired. Contact your farm administrator.' };
       }
 
       return { valid: true, payload: payload };
@@ -192,7 +193,7 @@
     checkStatus: async function () {
       var code = this.getSavedCode();
       if (!code) {
-        return { valid: false, missing: true, reason: 'No active license. Enter your license code to activate.' };
+        return { valid: false, missing: true, reason: 'Provide your Device ID to your farm administrator to receive your organization access key.' };
       }
       return verifyCodeString(code);
     },
@@ -203,12 +204,13 @@
 
       // If online, verify the device is not currently blocked on the server before unlocking
       try {
-        var online = await this.checkOnlineUpdate();
+        var checkId = (res.payload && res.payload.d === PLAY_DEMO_DEVICE_ID) ? PLAY_DEMO_DEVICE_ID : getDeviceId();
+        var online = await this.checkOnlineUpdate(checkId);
         if (online && online.blocked) {
           return online;
         }
       } catch (e) {
-        // Offline or server unreachable: allow the verified newer local license code
+        // Offline or server unreachable: allow the verified newer local access key
       }
 
       localStorage.setItem(LICENSE_CODE_KEY, String(rawCode || '').trim());
@@ -217,14 +219,28 @@
     },
 
     // ONLY network call allowed in farm-offline-app: checks license server for renewal or remote block
-    checkOnlineUpdate: async function () {
-      var deviceId = getDeviceId();
+    checkOnlineUpdate: async function (overrideDeviceId) {
+      var deviceId = overrideDeviceId || getDeviceId();
+      if (!overrideDeviceId) {
+        try {
+          var saved = this.getSavedCode();
+          if (saved) {
+            var tok = extractRawToken(saved).split('.');
+            if (tok[0]) {
+              var savedPayload = JSON.parse(bytesToUtf8(b64UrlToBytes(tok[0])));
+              if (savedPayload && savedPayload.d === PLAY_DEMO_DEVICE_ID) {
+                deviceId = PLAY_DEMO_DEVICE_ID;
+              }
+            }
+          }
+        } catch (e) {}
+      }
       var url = LICENSE_SERVER_BASE + '/licenses/' + encodeURIComponent(deviceId) + '.json?t=' + Date.now()
         + '&v=' + encodeURIComponent(APP_VERSION_NAME)
         + '&vc=' + encodeURIComponent(APP_VERSION_CODE);
       var resp = await fetchWithTimeout(url, { method: 'GET' }, 4000);
       if (!resp.ok) {
-        throw new Error('No online license update found (' + resp.status + ')');
+        throw new Error('No online access update found (' + resp.status + ')');
       }
       var data = await resp.json();
       if (data && data.blocked) {
@@ -234,7 +250,7 @@
         } else {
           localStorage.setItem(REVOKED_AT_KEY, String(Date.now()));
         }
-        return { valid: false, blocked: true, reason: 'Subscription blocked. Please complete payment and contact admin.' };
+        return { valid: false, blocked: true, reason: 'Workspace access suspended. Please contact your farm administrator.' };
       }
       if (data && data.code) {
         var res = await verifyCodeString(data.code);
@@ -251,15 +267,7 @@
     },
 
     checkAppUpdate: async function () {
-      var url = LICENSE_SERVER_BASE + '/app-version.json?t=' + Date.now();
-      var resp = await fetchWithTimeout(url, { method: 'GET' }, 4000);
-      if (!resp.ok) return null;
-      var info = await resp.json();
-      if (!info || !info.apkUrl) return null;
-      var remoteCode = parseInt(info.versionCode, 10) || 0;
-      if (remoteCode > APP_VERSION_CODE) {
-        return info;
-      }
+      // Disabled on Play Store builds: updates are distributed via Google Play.
       return null;
     }
   };

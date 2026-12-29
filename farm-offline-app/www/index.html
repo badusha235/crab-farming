@@ -33,8 +33,8 @@
     <div class="login-card">
       <div class="login-brand">
         <span class="login-logo">🔐</span>
-        <h2 id="lic-title">Activate License</h2>
-        <p class="login-sub" id="lic-msg">Send your Device ID to receive your monthly activation code.</p>
+        <h2 id="lic-title">Farm Workspace Activation</h2>
+        <p class="login-sub" id="lic-msg">Provide your Device ID to your farm administrator to receive your organization access key.</p>
       </div>
 
       <div class="login-form">
@@ -47,11 +47,11 @@
         </div>
 
         <div class="field" id="lic-input-wrap">
-          <label class="lbl" for="lic-code-input">License Code</label>
-          <textarea id="lic-code-input" rows="3" placeholder="Paste CRAB1-... code here" style="font-family:monospace;font-size:12.5px"></textarea>
+          <label class="lbl" for="lic-code-input">Organization Access Key</label>
+          <textarea id="lic-code-input" rows="3" placeholder="Paste CRAB1-... access key here" style="font-family:monospace;font-size:12.5px"></textarea>
         </div>
 
-        <button type="button" class="btn primary full-w" id="btn-lic-activate">Activate License</button>
+        <button type="button" class="btn primary full-w" id="btn-lic-activate">Activate Workspace</button>
         <button type="button" class="btn full-w" id="btn-lic-backup" style="margin-top:8px">Export Backup</button>
       </div>
 
@@ -1184,10 +1184,10 @@
       </div>
     </div>
 
-    <h3>License &amp; Backup</h3>
-    <p class="muted" id="s-lic-info" style="margin:0;font-size:12.5px">Checking license...</p>
+    <h3>Workspace Access &amp; Backup</h3>
+    <p class="muted" id="s-lic-info" style="margin:0;font-size:12.5px">Checking access...</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button type="button" class="btn small" id="s-lic-manage">Enter new license</button>
+      <button type="button" class="btn small" id="s-lic-manage">Update access key</button>
       <button type="button" class="btn small" id="s-backup-export">Export Backup</button>
       <button type="button" class="btn small" id="s-backup-import">Restore Backup</button>
       <input type="file" id="s-backup-file" accept=".json,application/json" hidden>

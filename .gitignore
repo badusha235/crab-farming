@@ -21,6 +21,9 @@ farm-offline-app/android/app/src/main/assets/capacitor.config.json
 *.apk
 *.aab
 *.iml
+*.jks
+*.keystore
+farm-offline-app/android/keystore.properties
 
 # Secrets & local runtime data (NEVER commit private keys!)
 farm-license-tool/keys/private.pem

@@ -3,8 +3,7 @@
   "appName": "Crab Farm",
   "webDir": "www",
   "server": {
-    "androidScheme": "https",
-    "cleartext": true
+    "androidScheme": "https"
   },
   "plugins": {
     "CapacitorHttp": {

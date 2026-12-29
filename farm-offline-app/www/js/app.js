@@ -7295,14 +7295,14 @@
     var metaEl = $('#lic-meta');
 
     if (status && (status.expired || status.clockTampered || status.blocked)) {
-      if (titleEl) titleEl.textContent = status.blocked ? 'Subscription Blocked' : 'Subscription Expired';
-      if (msgEl) msgEl.textContent = 'Please contact admin.';
-      if ($('#btn-lic-activate')) $('#btn-lic-activate').textContent = 'Enter new license';
+      if (titleEl) titleEl.textContent = status.blocked ? 'Workspace Access Suspended' : 'Workspace Access Expired';
+      if (msgEl) msgEl.textContent = (status && status.reason) ? status.reason : 'Please contact your farm administrator.';
+      if ($('#btn-lic-activate')) $('#btn-lic-activate').textContent = 'Enter updated key';
       if (metaEl) metaEl.textContent = 'Your saved farm data is safe on this device.';
     } else {
-      if (titleEl) titleEl.textContent = 'Activate License';
-      if (msgEl) msgEl.textContent = (status && status.reason) ? status.reason : 'Send your Device ID to receive your monthly activation code.';
-      if ($('#btn-lic-activate')) $('#btn-lic-activate').textContent = 'Activate License';
+      if (titleEl) titleEl.textContent = 'Farm Workspace Activation';
+      if (msgEl) msgEl.textContent = (status && status.reason) ? status.reason : 'Provide your Device ID to your farm administrator to receive your organization access key.';
+      if ($('#btn-lic-activate')) $('#btn-lic-activate').textContent = 'Activate Workspace';
       if (metaEl) metaEl.textContent = 'Your saved farm data is safe on this device.';
     }
   }
@@ -7378,16 +7378,16 @@
     if ($('#btn-lic-activate')) {
       $('#btn-lic-activate').addEventListener('click', async function () {
         var code = $('#lic-code-input') ? $('#lic-code-input').value.trim() : '';
-        if (!code) { toast('Paste your license code first.'); return; }
+        if (!code) { toast('Paste your access key first.'); return; }
         var res = await window.CrabLicense.activate(code);
         if (!res.valid) {
           if (res.blocked && $('#lic-code-input')) $('#lic-code-input').value = '';
-          toast(res.reason || 'Invalid license code');
+          toast(res.reason || 'Invalid access key');
           showLicenseView(res);
           return;
         }
         if ($('#lic-code-input')) $('#lic-code-input').value = '';
-        toast('License activated until ' + fmtDate((res.payload.e || '').slice(0, 10)));
+        toast('Workspace activated until ' + fmtDate((res.payload.e || '').slice(0, 10)));
         if ($('#view-license')) $('#view-license').hidden = true;
         await showMainApp();
       });
@@ -7457,116 +7457,18 @@
       }, waitMs);
     }
 
-    // App update prompt check (silent when offline)
-    var updateDismissed = false;
-    var latestUpdateInfo = null;
-    async function runUpdateCheck() {
-      if (!window.CrabLicense || !window.CrabLicense.checkAppUpdate) return;
-      try {
-        var upd = await window.CrabLicense.checkAppUpdate();
-        if (!upd || (updateDismissed && !upd.forceUpdate)) return;
-        latestUpdateInfo = upd;
-        var modal = $('#app-update-modal');
-        if (!modal) return;
-        if ($('#upd-version')) $('#upd-version').textContent = 'Version ' + (upd.versionName || upd.versionCode);
-        if ($('#upd-notes')) {
-          var notesEl = $('#upd-notes');
-          notesEl.classList.add('upd-notes-rich');
-          var rawNotes = String(upd.notes || '').trim();
-          if (rawNotes) {
-            var tpl = document.createElement('template');
-            tpl.innerHTML = rawNotes;
-            var allowedTags = { B:1, STRONG:1, I:1, EM:1, U:1, BR:1, P:1, DIV:1, UL:1, OL:1, LI:1, H3:1, H4:1, SPAN:1 };
-            (function cleanNode(node) {
-              var kids = Array.prototype.slice.call(node.childNodes);
-              for (var i = 0; i < kids.length; i++) {
-                var ch = kids[i];
-                if (ch.nodeType === 1) {
-                  if (!allowedTags[ch.tagName]) {
-                    if (ch.tagName === 'SCRIPT' || ch.tagName === 'STYLE') {
-                      node.removeChild(ch);
-                    } else {
-                      while (ch.firstChild) node.insertBefore(ch.firstChild, ch);
-                      node.removeChild(ch);
-                    }
-                  } else {
-                    while (ch.attributes.length > 0) ch.removeAttribute(ch.attributes[0].name);
-                    cleanNode(ch);
-                  }
-                }
-              }
-            })(tpl.content);
-            notesEl.innerHTML = tpl.innerHTML;
-          } else {
-            notesEl.textContent = 'Bug fixes and improvements. Tap Update when prompted (do not uninstall).';
-          }
-        }
-        if ($('#upd-later-btn')) $('#upd-later-btn').hidden = !!upd.forceUpdate;
-        modal.hidden = false;
-      } catch (e) {}
-    }
-    if ($('#upd-download-btn')) {
-      $('#upd-download-btn').addEventListener('click', async function () {
-        if (!latestUpdateInfo || !latestUpdateInfo.apkUrl) return;
-        var btn = $('#upd-download-btn');
-        var wrap = $('#upd-progress-wrap');
-        var bar = $('#upd-progress-bar');
-        var st = $('#upd-status');
-        var updater = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AppUpdater;
+    // App updates are managed by Google Play on Play Store builds.
+    async function runUpdateCheck() { return; }
 
-        if (!updater || !updater.downloadAndInstall) {
-          window.open(latestUpdateInfo.apkUrl, '_blank');
-          return;
-        }
-
-        btn.disabled = true;
-        btn.textContent = 'Downloading...';
-        if (wrap) wrap.hidden = false;
-        if (st) { st.hidden = false; st.textContent = 'Starting download...'; }
-
-        var listener = null;
-        try {
-          listener = await updater.addListener('downloadProgress', function (ev) {
-            var pct = ev && typeof ev.percent === 'number' ? ev.percent : 0;
-            if (bar) bar.style.width = pct + '%';
-            if (st) st.textContent = 'Downloading update... ' + pct + '%';
-          });
-          var res = await updater.downloadAndInstall({ url: latestUpdateInfo.apkUrl });
-          if (res && res.needsPermission) {
-            toast('Allow "Install unknown apps", then tap Update Now again.');
-            if (st) st.textContent = 'Permission required — allow installs and tap Update Now again.';
-          } else {
-            if (st) st.textContent = 'Launching installer...';
-          }
-        } catch (err) {
-          toast(err.message || 'Could not download update');
-          if (st) st.textContent = 'Error: ' + (err.message || 'Download failed');
-        } finally {
-          if (listener && listener.remove) listener.remove();
-          btn.disabled = false;
-          btn.textContent = 'Update Now';
-        }
-      });
-    }
-    if ($('#upd-later-btn')) {
-      $('#upd-later-btn').addEventListener('click', function () {
-        updateDismissed = true;
-        if ($('#app-update-modal')) $('#app-update-modal').hidden = true;
-      });
-    }
-    runUpdateCheck();
-
-    // Re-check license, clock tamper & app update on resume and every 60s
+    // Re-check license & clock tamper on resume and every 60s
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden) {
         enforceLicenseGate();
-        runUpdateCheck();
         if (getCloudSyncCfg()) syncCloudNow(false);
       }
     });
     setInterval(function () {
       enforceLicenseGate();
-      runUpdateCheck();
       window.CrabApi.checkConnection();
       if (getIotConfig()) fetchIotState();
     }, 60000);
