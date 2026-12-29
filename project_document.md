@@ -281,6 +281,7 @@ npm run cap:android
 ---
 
 ## 10. Changelog
+- **2026-12-29**: Bumped `farm-offline-app` to `versionCode: 14` (`versionName: "1.5.9"`) in `www/js/license.js` and `android/app/build.gradle`: mixed-size Harvest grouping with per-crab `Accept` / `Reject` / `Back to Box` & per-size mandatory Total ₹ pricing (optional B-grade ₹), 100-box compact grid with weight search & bulk tagging, Dashboard Revenue chart exact rupee bar labels & zoom controls, searchable case-insensitive Buyer & Seller history dropdowns, immediate Seller/Received date refresh on Inventory save, `Dead` status box-clear confirmation pop-up preserving mortality history, and Box/Monitor UI cleanups.
 - **2026-12-27**: Bumped `farm-offline-app` to `versionCode: 13` (`versionName: "1.5.8"`) in `www/js/license.js` and `android/app/build.gradle` with **Multi-Phone Cloud Team Sync** ready for APK release.
 - **2026-12-27**: Polished unified `farm-license-tool/server.js` UI (`input[type=search]` styling, `.pill.exp`/`.pill.off` colors, `.mod-chk` sensor chips, responsive form stacking, and single topbar `Refresh` button).
 - **2026-12-27**: Unified **IoT Controllers** (`#view-iot`, `/api/iot-admin/*`) and **Cloud Team Sync** (`#view-sync`, `/api/sync-admin/*`) directly into the License Portal sidebar (`farm-license-tool/server.js`), and added `PUT /api/admin/farms/:farmId` (Edit Farm Group, max seats, owner, Join PIN) + clean async SQLite handle close before file unlink on delete (`farm-sync-server/server.js`, `test-sync.js`).
