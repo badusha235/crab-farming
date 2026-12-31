@@ -991,6 +991,16 @@ const HTML = `<!doctype html>
             </div>
           </div>
 
+          <div class="card" style="margin-bottom:18px">
+            <div class="card-head">
+              <div>
+                <h2>Reported Chat Content</h2>
+                <p>User-submitted reports for abusive messages or users. Mute user, delete message, or dismiss.</p>
+              </div>
+            </div>
+            <div id="chat-rep-wrap" class="table-wrap"><div class="empty-state">No reports yet.</div></div>
+          </div>
+
           <div class="card">
             <div class="card-head">
               <div>
@@ -2173,7 +2183,7 @@ const HTML = `<!doctype html>
       toast('Refreshed', 'ok');
     }
 
-    var chatOverviewCache = { community: [], members: [] };
+    var chatOverviewCache = { community: [], members: [], reports: [] };
     var cmPage = 1;
     var cuPage = 1;
     var CHAT_PAGE_SIZE = 5;
@@ -2190,6 +2200,7 @@ const HTML = `<!doctype html>
         document.getElementById('chat-kpi-dm').textContent = data.stats ? data.stats.dm : 0;
         document.getElementById('chat-kpi-members').textContent = data.stats ? data.stats.members : 0;
         renderChatMessages();
+        renderChatReports();
         renderChatMembers();
       } catch (e) {
         if (msgWrap) msgWrap.innerHTML = '<div class="empty-state">' + esc(e.message || 'Could not reach chat server') + '</div>';
@@ -2238,6 +2249,41 @@ const HTML = `<!doctype html>
       document.getElementById('cm-pager-info').textContent = 'Page ' + cmPage + ' of ' + totalPages + ' · ' + list.length + ' messages';
       document.getElementById('cm-prev').disabled = cmPage <= 1;
       document.getElementById('cm-next').disabled = cmPage >= totalPages;
+    }
+
+    function renderChatReports() {
+      var wrap = document.getElementById('chat-rep-wrap');
+      if (!wrap) return;
+      var list = chatOverviewCache.reports || [];
+      if (!list.length) {
+        wrap.innerHTML = '<div class="empty-state">No reports yet.</div>';
+        return;
+      }
+      var rows = list.slice(0, 50).map(function(r) {
+        var tgtArg = JSON.stringify(String(r.targetDeviceId || ''));
+        return '<tr>' +
+          '<td><strong>' + esc(r.targetName || r.targetDeviceId) + '</strong><br><span class="mono" style="font-size:11px;color:var(--muted)">' + esc(r.targetDeviceId) + '</span></td>' +
+          '<td><span class="pill blk">' + esc(r.reason || 'Report') + '</span></td>' +
+          '<td><div style="max-width:260px;white-space:normal;overflow-wrap:anywhere">' + esc(r.messageText || '–') + '</div></td>' +
+          '<td class="mono" style="font-size:11px">' + esc(r.reporterDeviceId || '') + '</td>' +
+          '<td><div style="display:flex;gap:6px;flex-wrap:wrap">' +
+            (r.targetDeviceId ? '<button class="btn danger sm" onclick="toggleMuteMember(' + tgtArg + ', true)">Mute</button>' : '') +
+            '<button class="btn ghost sm" onclick="dismissChatReport(' + Number(r.id) + ')">Dismiss</button>' +
+          '</div></td>' +
+        '</tr>';
+      }).join('');
+      wrap.innerHTML = '<table><thead><tr><th>Reported User</th><th>Reason</th><th>Message</th><th>Reporter</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    }
+
+    async function dismissChatReport(id) {
+      try {
+        var res = await fetch('/api/chat-admin/reports/' + id, { method: 'DELETE' });
+        if (!res.ok) throw new Error('Dismiss failed');
+        toast('Report dismissed', 'ok');
+        loadChatOverview();
+      } catch (e) {
+        toast(e.message || 'Failed', 'err');
+      }
     }
 
     function renderChatMembers() {
@@ -2655,6 +2701,94 @@ const HTML = `<!doctype html>
 </body>
 </html>`;
 
+const PRIVACY_POLICY_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy — Crab Farm (com.crabfarm.offline)</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+      line-height: 1.6;
+      padding: 28px 16px 56px;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 32px 28px;
+      box-shadow: 0 8px 30px rgba(15, 23, 42, 0.06);
+    }
+    .badge {
+      display: inline-block;
+      background: #e0f2fe;
+      color: #0369a1;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 6px; font-size: 26px; color: #0b1f3a; }
+    .meta { color: #64748b; font-size: 13.5px; margin: 0 0 24px; }
+    h2 { font-size: 18px; color: #0b1f3a; margin: 24px 0 8px; border-top: 1px solid #e2e8f0; padding-top: 18px; }
+    p, li { font-size: 14.5px; color: #334155; }
+    ul { padding-left: 20px; margin: 8px 0; }
+    li { margin-bottom: 6px; }
+    code { background: #f1f5f9; padding: 2px 6px; border-radius: 6px; font-size: 13px; color: #0f172a; }
+    a { color: #0284c7; }
+    @media (max-width: 600px) { .wrap { padding: 22px 18px; } }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <span class="badge">Official Privacy Policy</span>
+    <h1>Privacy Policy — Crab Farm</h1>
+    <p class="meta">Package ID: <code>com.crabfarm.offline</code> · Developer: <strong>bMaker</strong> · Effective Date: 31 December 2026</p>
+
+    <p>Crab Farm is an offline-first vertical and RAS mud crab farming operations application built by bMaker for authorized aquaculture farm organizations. This policy explains what information is stored locally on your device, what optional features transmit data to our servers, and how we protect it.</p>
+
+    <h2>1. Local-First Device Storage</h2>
+    <p>By default, farm operational records—including crab boxes, batch numbers, stocking dates, weights, moults, mortality logs, harvests, deliveries, and parameter presets—are stored locally in your device's SQLite database and app storage. You can export or restore local backups as JSON files at any time without creating an account.</p>
+
+    <h2>2. Data Processed When Using Connected Features</h2>
+    <p>Crab Farm transmits limited data over encrypted HTTPS connections only for workspace activation and optional connected features hosted on our own infrastructure (<code>bmaker.in</code>):</p>
+    <ul>
+      <li><strong>Device Identifier (<code>CRAB-XXXX-XXXX</code>):</strong> A random app-generated device ID used to verify your organization access key (<code>license.bmaker.in</code>), enforce Cloud Sync farm seat limits (<code>sync.bmaker.in</code>), pair farm IoT probes/controllers (<code>iot.bmaker.in</code>), and route chat messages (<code>chat.bmaker.in</code>).</li>
+      <li><strong>Names (Optional):</strong> If you use Community or Personal Chat, your chosen display name is shown alongside your messages. If you enable Cloud Team Sync, your chosen device label and supplier/buyer party names entered in farm logs are synced with your authorized farm group.</li>
+      <li><strong>In-App Chat Messages &amp; Moderation Reports (Optional):</strong> Community forum posts, 1-to-1 direct messages, and abuse/content reports you choose to send are transmitted to <code>chat.bmaker.in</code> so farm members can communicate and moderators can review reported content.</li>
+      <li><strong>Harvest Documents, Photos &amp; Farm Notes (Optional):</strong> If you attach receipt files or images to harvest records or add notes inside boxes/harvests and explicitly connect Cloud Team Sync, those attachments (up to 128 KB per synced file) and notes are synced via <code>sync.bmaker.in</code> to other devices joined to the same Farm ID and PIN.</li>
+    </ul>
+
+    <h2>3. How Information Is Used</h2>
+    <ul>
+      <li>Strictly to operate core app features, verify organization workspace access, synchronize farm records across authorized team devices, pair IoT water-quality equipment, and enforce chat moderation/safety rules.</li>
+      <li><strong>No Advertising or Data Sales:</strong> Crab Farm contains no third-party ad networks, does not collect the Android Advertising ID (<code>AD_ID</code>), does not use third-party analytics/crash trackers, and never sells or shares user data with third-party data brokers or marketers.</li>
+    </ul>
+
+    <h2>4. Data Security &amp; Encryption</h2>
+    <p>All network requests between the Crab Farm mobile app and <code>*.bmaker.in</code> servers are encrypted in transit over HTTPS/TLS, and cleartext HTTP traffic is disabled at the Android network configuration level.</p>
+
+    <h2>5. Target Audience (18+)</h2>
+    <p>Crab Farm is designed for adult commercial aquaculture operators, farm managers, and staff aged 18 and over. It is not directed to minors.</p>
+
+    <h2>6. Your Controls, Retention &amp; Data Deletion Requests</h2>
+    <ul>
+      <li><strong>In-App Controls:</strong> You can disconnect from Cloud Team Sync at any time in <em>Settings</em>, block or report chat users directly inside the <em>Chat</em> tab, and delete local farm records or uninstall the app to remove on-device data.</li>
+      <li><strong>Server Data &amp; Support Inquiries:</strong> To request removal of synced Farm Group data, chat profile/messages, or organization activation records—or for any privacy questions—contact us by email at <a href="mailto:badusha235@gmail.com">badusha235@gmail.com</a> with your Device ID (<code>CRAB-XXXX-XXXX</code>) or Farm ID.</li>
+    </ul>
+  </main>
+</body>
+</html>`;
+
 const server = http.createServer((req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
 
@@ -2760,6 +2894,19 @@ const server = http.createServer((req, res) => {
       'Set-Cookie': SESSION_COOKIE + '=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'
     });
     return res.end(JSON.stringify({ ok: true }));
+  }
+
+  // PUBLIC Privacy Policy page for Google Play Store & users
+  if ((req.method === 'GET' || req.method === 'HEAD') && (
+    urlPath === '/privacy' || urlPath === '/privacy/' ||
+    urlPath === '/privacy-policy' || urlPath === '/privacy-policy/'
+  )) {
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store'
+    });
+    if (req.method === 'HEAD') return res.end();
+    return res.end(PRIVACY_POLICY_HTML);
   }
 
   // Protected admin routes

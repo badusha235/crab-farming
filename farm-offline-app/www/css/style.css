@@ -1659,8 +1659,16 @@ body.theme-night .info-dm-contact.active {
   }
 }
 
-.info-chat-dm-btn {
+.info-chat-msg-actions {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.info-chat-dm-btn,
+.info-chat-act-btn {
   border: 1px solid var(--line, #cbd5e1);
   background: var(--surface2, #f1f5f9);
   color: #0284c7;
@@ -1672,13 +1680,57 @@ body.theme-night .info-dm-contact.active {
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.info-chat-dm-btn:hover {
+.info-chat-act-btn {
+  color: var(--muted, #64748b);
+}
+
+.info-chat-act-btn.danger {
+  color: #b91c1c;
+  border-color: rgba(200, 54, 31, 0.35);
+  background: rgba(200, 54, 31, 0.05);
+}
+
+.info-chat-dm-btn:hover,
+.info-chat-act-btn:hover {
   background: rgba(2, 132, 199, 0.12);
   border-color: #0284c7;
 }
 
+.info-chat-act-btn.danger:hover {
+  background: rgba(200, 54, 31, 0.12);
+  border-color: rgba(200, 54, 31, 0.6);
+}
+
 body.theme-night .info-chat-dm-btn {
   color: #38bdf8;
+}
+
+body.theme-night .info-chat-act-btn {
+  color: #cbd5e1;
+  background: #172731;
+}
+
+body.theme-night .info-chat-act-btn.danger {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.chat-rep-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chat-blk-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
 }
 
 

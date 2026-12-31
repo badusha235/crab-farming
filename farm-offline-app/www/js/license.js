@@ -15,7 +15,7 @@
   var LAST_SEEN_KEY = 'crab_offline_last_seen_ms_v1';
   var REVOKED_AT_KEY = 'crab_offline_revoked_at_ms_v1';
   var PLAY_DEMO_DEVICE_ID = 'CRAB-PLAY-DEMO';
-  var APP_VERSION_CODE = 14;
+  var APP_VERSION_CODE = 15;
   var APP_VERSION_NAME = '1.5.9';
   // Production license & update server URL
   var LICENSE_SERVER_BASE = 'https://license.bmaker.in';

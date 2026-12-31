@@ -20,6 +20,7 @@ const MAX_NICK_LEN = 24;
 const MIN_NICK_LEN = 2;
 const MAX_COMMUNITY_KEEP = 1000;
 const MAX_DM_KEEP = 2000;
+const MAX_REPORTS_KEEP = 500;
 const RATE_LIMIT_MS = 2000;
 const LICENSE_CACHE_MS = 60 * 1000;
 
@@ -28,10 +29,11 @@ const licenseCacheMap = new Map();  // deviceId -> { ok, checkedAt, reason }
 
 function createEmptyDb() {
   return {
-    seq: { community: 1, dm: 1 },
+    seq: { community: 1, dm: 1, report: 1 },
     members: {},   // deviceId -> { deviceId, displayName, lastSeenAt, muted }
     community: [], // [{ id, deviceId, authorName, topic, text, createdAt }]
-    dm: []         // [{ id, fromDeviceId, toDeviceId, fromName, text, createdAt }]
+    dm: [],        // [{ id, fromDeviceId, toDeviceId, fromName, text, createdAt }]
+    reports: []    // [{ id, reporterDeviceId, targetDeviceId, targetName, messageId, messageType, messageText, reason, createdAt }]
   };
 }
 
@@ -405,6 +407,44 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Report user or objectionable chat message (UGC compliance)
+  if (req.method === 'POST' && urlPath === '/api/chat/report') {
+    try {
+      const body = await readJsonBody(req);
+      const reporterDeviceId = cleanDeviceId(body.deviceId) || cleanText(body.deviceId, 32) || 'UNKNOWN';
+      const targetDeviceId = cleanDeviceId(body.targetDeviceId) || cleanText(body.targetDeviceId, 32);
+      const targetName = cleanText(body.targetName, 40) || targetDeviceId || 'User';
+      const messageType = body.messageType === 'dm' ? 'dm' : 'community';
+      const messageId = parseInt(body.messageId, 10) || null;
+      const messageText = cleanText(body.messageText, MAX_MSG_LEN);
+      const reason = cleanText(body.reason, 200) || 'Inappropriate content';
+      if (!targetDeviceId && !messageText) {
+        return sendJson(res, 400, { error: 'Target user or message is required' });
+      }
+      if (!Array.isArray(db.reports)) db.reports = [];
+      if (!db.seq.report) db.seq.report = db.reports.length + 1;
+      const rep = {
+        id: db.seq.report++,
+        reporterDeviceId,
+        targetDeviceId,
+        targetName,
+        messageId,
+        messageType,
+        messageText,
+        reason,
+        createdAt: new Date().toISOString()
+      };
+      db.reports.push(rep);
+      if (db.reports.length > MAX_REPORTS_KEEP) {
+        db.reports = db.reports.slice(-MAX_REPORTS_KEEP);
+      }
+      scheduleSave();
+      return sendJson(res, 201, { ok: true, report: rep });
+    } catch (e) {
+      return sendJson(res, 400, { error: e.message });
+    }
+  }
+
   // Admin moderation endpoints (Basic Auth via ADMIN_USER / ADMIN_PASS)
   if (urlPath.startsWith('/api/admin/')) {
     if (!isAdmin(req)) return sendJson(res, 401, { error: 'Admin authentication required' });
@@ -414,15 +454,26 @@ const server = http.createServer(async (req, res) => {
         .slice()
         .sort((a, b) => String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || '')));
       const community = db.community.slice().reverse().slice(0, 200);
+      const reports = (db.reports || []).slice().reverse().slice(0, 100);
       return sendJson(res, 200, {
         stats: {
           community: db.community.length,
           dm: db.dm.length,
-          members: members.length
+          members: members.length,
+          reports: (db.reports || []).length
         },
         members,
-        community
+        community,
+        reports
       });
+    }
+
+    const delRepMatch = urlPath.match(/^\/api\/admin\/reports\/(\d+)$/);
+    if (req.method === 'DELETE' && delRepMatch) {
+      const rid = parseInt(delRepMatch[1], 10);
+      db.reports = (db.reports || []).filter(r => r.id !== rid);
+      scheduleSave();
+      return sendJson(res, 200, { ok: true });
     }
 
     if (req.method === 'DELETE' && urlPath === '/api/admin/community/clear') {

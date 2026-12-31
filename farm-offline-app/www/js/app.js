@@ -4826,6 +4826,9 @@
   var INFO_DM_KEY = 'crab_personal_chat_v2';
   var INFO_NICK_KEY = 'crab_chat_nickname_v1';
   var INFO_SEEN_KEY = 'crab_chat_seen_v1';
+  var INFO_BLOCKED_KEY = 'crab_chat_blocked_v1';
+  var pendingChatReport = null;
+  var selectedChatRepReason = 'Spam or promotion';
   var infoChatMode = 'community';
   var infoChatFilter = 'All';
   var activeDmPeerId = '';
@@ -5038,6 +5041,151 @@
     return { deviceId: devId, name: nick };
   }
 
+  function getBlockedChatMap() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(INFO_BLOCKED_KEY) || '{}');
+      return (raw && typeof raw === 'object') ? raw : {};
+    } catch (e) { return {}; }
+  }
+
+  function isChatUserBlocked(deviceId) {
+    if (!deviceId) return false;
+    var map = getBlockedChatMap();
+    return !!map[String(deviceId).toUpperCase()];
+  }
+
+  function syncBlockedChatBadge() {
+    var map = getBlockedChatMap();
+    var count = Object.keys(map).length;
+    var btn = $('#chat-blocked-btn');
+    var cntEl = $('#chat-blocked-cnt');
+    if (cntEl) cntEl.textContent = String(count);
+    if (btn) btn.hidden = count === 0;
+  }
+
+  function blockChatUser(deviceId, displayName) {
+    var key = String(deviceId || '').trim().toUpperCase();
+    if (!key) return;
+    var map = getBlockedChatMap();
+    map[key] = { deviceId: key, name: displayName || key, blockedAt: new Date().toISOString() };
+    try { localStorage.setItem(INFO_BLOCKED_KEY, JSON.stringify(map)); } catch (e) {}
+    if (activeDmPeerId === key || (activeDmPeerId && activeDmPeerId.toUpperCase() === key)) {
+      activeDmPeerId = '';
+      setDmMobileScreen('list');
+    }
+    syncBlockedChatBadge();
+    renderInfoChat();
+    checkChatUnread();
+  }
+
+  function unblockChatUser(deviceId) {
+    var key = String(deviceId || '').trim().toUpperCase();
+    var map = getBlockedChatMap();
+    delete map[key];
+    try { localStorage.setItem(INFO_BLOCKED_KEY, JSON.stringify(map)); } catch (e) {}
+    syncBlockedChatBadge();
+    renderBlockedUsersList();
+    renderInfoChat();
+    checkChatUnread();
+  }
+
+  function renderBlockedUsersList() {
+    var host = $('#chat-blk-list');
+    if (!host) return;
+    host.textContent = '';
+    var map = getBlockedChatMap();
+    var keys = Object.keys(map);
+    if (!keys.length) {
+      var em = document.createElement('div');
+      em.className = 'muted';
+      em.style.fontSize = '13px';
+      em.textContent = 'No blocked users.';
+      host.appendChild(em);
+      return;
+    }
+    keys.forEach(function (k) {
+      var rec = map[k];
+      var row = document.createElement('div');
+      row.className = 'chat-blk-row';
+      var info = document.createElement('div');
+      info.innerHTML = '<strong>' + dashEsc(rec.name || k) + '</strong><div class="muted" style="font-size:11px">' + dashEsc(k) + '</div>';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn small';
+      btn.textContent = 'Unblock';
+      btn.addEventListener('click', function () {
+        unblockChatUser(k);
+        toast('Unblocked ' + (rec.name || k));
+      });
+      row.appendChild(info);
+      row.appendChild(btn);
+      host.appendChild(row);
+    });
+  }
+
+  function openBlockedUsersModal() {
+    var modal = $('#chat-blocked-modal');
+    if (!modal) return;
+    renderBlockedUsersList();
+    modal.hidden = false;
+  }
+
+  function openReportChatModal(payload) {
+    var modal = $('#chat-report-modal');
+    if (!modal) return;
+    pendingChatReport = payload || null;
+    selectedChatRepReason = 'Spam or promotion';
+    if ($('#chat-rep-sub')) {
+      $('#chat-rep-sub').textContent = 'Reporting ' + ((payload && payload.targetName) || 'user') + ' (' + ((payload && payload.targetDeviceId) || '') + ')';
+    }
+    var quoteEl = $('#chat-rep-quote');
+    if (quoteEl) {
+      var qTxt = (payload && payload.messageText) ? payload.messageText : '';
+      quoteEl.textContent = qTxt;
+      quoteEl.hidden = !qTxt;
+    }
+    if ($('#chat-rep-note')) $('#chat-rep-note').value = '';
+    if ($('#chat-rep-also-block')) $('#chat-rep-also-block').checked = true;
+    document.querySelectorAll('#chat-rep-chips button[data-rep-reason]').forEach(function (b, idx) {
+      b.setAttribute('aria-pressed', idx === 0 ? 'true' : 'false');
+    });
+    modal.hidden = false;
+  }
+
+  async function submitChatReport() {
+    if (!pendingChatReport) return;
+    var modal = $('#chat-report-modal');
+    var btn = $('#chat-rep-submit');
+    var note = $('#chat-rep-note') ? $('#chat-rep-note').value.trim() : '';
+    var reason = selectedChatRepReason + (note ? (' — ' + note) : '');
+    var alsoBlock = $('#chat-rep-also-block') ? $('#chat-rep-also-block').checked : false;
+    var me = getMyChatIdentity();
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending...'; }
+    try {
+      await chatFetch('/api/chat/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: me.deviceId || 'ANON',
+          targetDeviceId: pendingChatReport.targetDeviceId || '',
+          targetName: pendingChatReport.targetName || '',
+          messageId: pendingChatReport.messageId || null,
+          messageType: pendingChatReport.messageType || 'community',
+          messageText: pendingChatReport.messageText || '',
+          reason: reason
+        })
+      }).catch(function () {});
+      if (alsoBlock && pendingChatReport.targetDeviceId) {
+        blockChatUser(pendingChatReport.targetDeviceId, pendingChatReport.targetName);
+      }
+      if (modal) modal.hidden = true;
+      toast(alsoBlock ? 'Report submitted & user blocked' : 'Report submitted to moderators');
+    } finally {
+      pendingChatReport = null;
+      if (btn) { btn.disabled = false; btn.textContent = 'Submit Report'; }
+    }
+  }
+
   function fmtChatTime(iso) {
     if (!iso) return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     var d = new Date(iso);
@@ -5100,7 +5248,7 @@
       var peerMap = {};
       if (Array.isArray(data.dmByPeer)) {
         data.dmByPeer.forEach(function (p) {
-          if (p && p.deviceId) peerMap[p.deviceId] = p;
+          if (p && p.deviceId && !isChatUserBlocked(p.deviceId)) peerMap[p.deviceId] = p;
         });
       }
       var commU = Number(data.commUnread) || 0;
@@ -5224,6 +5372,7 @@
     feed.textContent = '';
 
     var list = infoChatMessages.filter(function (m) {
+      if (isChatUserBlocked(m.deviceId)) return false;
       return infoChatFilter === 'All' || m.topic === infoChatFilter;
     });
 
@@ -5278,6 +5427,9 @@
       meta.appendChild(time);
 
       if (!m.mine) {
+        var actWrap = document.createElement('span');
+        actWrap.className = 'info-chat-msg-actions';
+
         var dmBtn = document.createElement('button');
         dmBtn.type = 'button';
         dmBtn.className = 'info-chat-dm-btn';
@@ -5286,7 +5438,39 @@
         dmBtn.addEventListener('click', function () {
           openPersonalChatWith(m.author, m.deviceId);
         });
-        meta.appendChild(dmBtn);
+        actWrap.appendChild(dmBtn);
+
+        var repBtn = document.createElement('button');
+        repBtn.type = 'button';
+        repBtn.className = 'info-chat-act-btn';
+        repBtn.textContent = '⚑ Report';
+        repBtn.title = 'Report message';
+        repBtn.addEventListener('click', function () {
+          openReportChatModal({
+            targetDeviceId: m.deviceId,
+            targetName: m.author,
+            messageId: m.id,
+            messageType: 'community',
+            messageText: m.text
+          });
+        });
+        actWrap.appendChild(repBtn);
+
+        if (m.deviceId) {
+          var blkBtn = document.createElement('button');
+          blkBtn.type = 'button';
+          blkBtn.className = 'info-chat-act-btn danger';
+          blkBtn.textContent = '⊘ Block';
+          blkBtn.title = 'Block ' + m.author;
+          blkBtn.addEventListener('click', function () {
+            if (!confirm('Block ' + m.author + '? Messages from this user will be hidden.')) return;
+            blockChatUser(m.deviceId, m.author);
+            toast('Blocked ' + m.author);
+          });
+          actWrap.appendChild(blkBtn);
+        }
+
+        meta.appendChild(actWrap);
       }
 
       var text = document.createElement('div');
@@ -5316,7 +5500,13 @@
     var peerRoleEl = $('#info-dm-peer-role');
     if (!contactsEl || !feedEl) return;
 
-    var activePeer = dmContacts.find(function (c) { return c.id === activeDmPeerId; }) || dmContacts[0] || null;
+    var visibleContacts = dmContacts.filter(function (c) { return !isChatUserBlocked(c.deviceId || c.id); });
+    var activePeer = visibleContacts.find(function (c) { return c.id === activeDmPeerId; }) || visibleContacts[0] || null;
+    if (activePeer) activeDmPeerId = activePeer.id;
+    var dmRepBtn = $('#info-dm-report-btn');
+    var dmBlkBtn = $('#info-dm-block-btn');
+    if (dmRepBtn) dmRepBtn.hidden = !activePeer;
+    if (dmBlkBtn) dmBlkBtn.hidden = !activePeer;
     if (!activePeer) {
       if (peerNameEl) peerNameEl.textContent = 'No members online yet';
       if (peerRoleEl) peerRoleEl.textContent = 'Other licensed users will appear here once they open Chat';
@@ -5353,7 +5543,7 @@
       }
     });
 
-    var sortedContacts = dmContacts.slice().sort(function (a, b) {
+    var sortedContacts = visibleContacts.slice().sort(function (a, b) {
       var ua = (chatUnreadState.dmByPeer && chatUnreadState.dmByPeer[a.id]) ? chatUnreadState.dmByPeer[a.id].count : 0;
       var ub = (chatUnreadState.dmByPeer && chatUnreadState.dmByPeer[b.id]) ? chatUnreadState.dmByPeer[b.id].count : 0;
       if (ub !== ua) return ub - ua;
@@ -5462,6 +5652,23 @@
       time.textContent = m.time;
       meta.appendChild(author);
       meta.appendChild(time);
+      if (!m.mine && activePeer) {
+        var dmMsgRep = document.createElement('button');
+        dmMsgRep.type = 'button';
+        dmMsgRep.className = 'info-chat-act-btn';
+        dmMsgRep.style.marginLeft = 'auto';
+        dmMsgRep.textContent = '⚑ Report';
+        dmMsgRep.addEventListener('click', function () {
+          openReportChatModal({
+            targetDeviceId: activePeer.deviceId || activePeer.id,
+            targetName: activePeer.name,
+            messageId: m.id,
+            messageType: 'dm',
+            messageText: m.text
+          });
+        });
+        meta.appendChild(dmMsgRep);
+      }
 
       var text = document.createElement('div');
       text.className = 'info-chat-text';
@@ -5536,6 +5743,53 @@
 
   function initInfoChat() {
     syncChatNickUI();
+    syncBlockedChatBadge();
+    if ($('#chat-blocked-btn')) {
+      $('#chat-blocked-btn').addEventListener('click', openBlockedUsersModal);
+    }
+    if ($('#chat-blk-close')) {
+      $('#chat-blk-close').addEventListener('click', function () {
+        if ($('#chat-blocked-modal')) $('#chat-blocked-modal').hidden = true;
+      });
+    }
+    if ($('#chat-rep-cancel')) {
+      $('#chat-rep-cancel').addEventListener('click', function () {
+        if ($('#chat-report-modal')) $('#chat-report-modal').hidden = true;
+      });
+    }
+    if ($('#chat-rep-submit')) {
+      $('#chat-rep-submit').addEventListener('click', submitChatReport);
+    }
+    document.querySelectorAll('#chat-rep-chips button[data-rep-reason]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        selectedChatRepReason = btn.getAttribute('data-rep-reason') || 'Spam or promotion';
+        document.querySelectorAll('#chat-rep-chips button[data-rep-reason]').forEach(function (b) {
+          b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+        });
+      });
+    });
+    if ($('#info-dm-report-btn')) {
+      $('#info-dm-report-btn').addEventListener('click', function () {
+        var peer = dmContacts.find(function (c) { return c.id === activeDmPeerId; });
+        if (!peer) return;
+        openReportChatModal({
+          targetDeviceId: peer.deviceId || peer.id,
+          targetName: peer.name,
+          messageId: null,
+          messageType: 'dm',
+          messageText: ''
+        });
+      });
+    }
+    if ($('#info-dm-block-btn')) {
+      $('#info-dm-block-btn').addEventListener('click', function () {
+        var peer = dmContacts.find(function (c) { return c.id === activeDmPeerId; });
+        if (!peer) return;
+        if (!confirm('Block ' + peer.name + '? All messages from this user will be hidden.')) return;
+        blockChatUser(peer.deviceId || peer.id, peer.name);
+        toast('Blocked ' + peer.name);
+      });
+    }
     var nickForm = $('#chat-nick-form');
     var nickInput = $('#chat-nick-input');
     var nickErr = $('#chat-nick-err');
@@ -7025,7 +7279,7 @@
     // Escape Key Handler for all modals
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
-        var modalIds = ['#dead-confirm-modal', '#reading-modal', '#move-modal', '#crab-modal', '#receive-modal', '#harvest-modal', '#settings', '#bmove-modal'];
+        var modalIds = ['#chat-report-modal', '#chat-blocked-modal', '#dead-confirm-modal', '#reading-modal', '#move-modal', '#crab-modal', '#receive-modal', '#harvest-modal', '#settings', '#bmove-modal'];
         for (var i = 0; i < modalIds.length; i++) {
           if (!$(modalIds[i]).hidden) { $(modalIds[i]).hidden = true; return; }
         }

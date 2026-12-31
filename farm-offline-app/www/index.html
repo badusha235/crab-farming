@@ -526,6 +526,7 @@
         <div class="info-mode-tabs" id="info-mode-tabs" role="tablist" aria-label="Chat mode">
           <button type="button" class="chip" data-chat-mode="community" aria-pressed="true">🌐 Community Chat <span class="chat-mode-badge" id="chat-comm-badge" hidden>0</span></button>
           <button type="button" class="chip" data-chat-mode="personal" aria-pressed="false">💬 Personal Chat <span class="chat-mode-badge" id="chat-dm-badge" hidden>0</span></button>
+          <button type="button" class="chip" id="chat-blocked-btn" hidden>⊘ Blocked (<span id="chat-blocked-cnt">0</span>)</button>
         </div>
       </div>
 
@@ -586,6 +587,8 @@
               <button type="button" class="chat-nick-pill" id="chat-dm-nick-edit-btn" title="Change chat nickname">
                 <span id="chat-dm-nick-label">Set nickname</span> ✎
               </button>
+              <button type="button" class="info-chat-act-btn" id="info-dm-report-btn" hidden title="Report member">⚑ Report</button>
+              <button type="button" class="info-chat-act-btn danger" id="info-dm-block-btn" hidden title="Block user">⊘ Block</button>
               <span class="control-status-pill active">Private Chat</span>
             </div>
           </div>
@@ -1271,6 +1274,45 @@
         <button type="submit" class="btn primary" id="chat-nick-save">Save &amp; Continue</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- CHAT REPORT MODAL -->
+<div class="modal" id="chat-report-modal" hidden style="z-index:120">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="chat-rep-title">
+    <h2 id="chat-rep-title">Report Message / User</h2>
+    <p class="muted" id="chat-rep-sub" style="margin:0;font-size:13px"></p>
+    <div id="chat-rep-quote" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);font-size:12.5px;max-height:80px;overflow-y:auto"></div>
+    <div class="chat-rep-chips" id="chat-rep-chips">
+      <button type="button" class="chip small" data-rep-reason="Spam or promotion" aria-pressed="true">Spam</button>
+      <button type="button" class="chip small" data-rep-reason="Abusive or harassment" aria-pressed="false">Harassment</button>
+      <button type="button" class="chip small" data-rep-reason="Inappropriate content" aria-pressed="false">Inappropriate</button>
+      <button type="button" class="chip small" data-rep-reason="Misleading info" aria-pressed="false">Misleading</button>
+    </div>
+    <div class="field full">
+      <label class="lbl" for="chat-rep-note">Details <small>(optional)</small></label>
+      <input id="chat-rep-note" type="text" maxlength="140" placeholder="Add extra details if needed">
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+      <input id="chat-rep-also-block" type="checkbox" checked>
+      <span>Also block this user and hide all their messages</span>
+    </label>
+    <div class="actions">
+      <button type="button" class="btn" id="chat-rep-cancel">Cancel</button>
+      <button type="button" class="btn danger" id="chat-rep-submit">Submit Report</button>
+    </div>
+  </div>
+</div>
+
+<!-- BLOCKED CHAT USERS MODAL -->
+<div class="modal" id="chat-blocked-modal" hidden style="z-index:120">
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="chat-blk-title">
+    <h2 id="chat-blk-title">Blocked Chat Users</h2>
+    <p class="muted" style="margin:0;font-size:13px">Messages from blocked users are hidden across Community and Personal Chat.</p>
+    <div id="chat-blk-list" style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow-y:auto"></div>
+    <div class="actions">
+      <button type="button" class="btn" id="chat-blk-close" style="grid-column:1 / -1">Close</button>
+    </div>
   </div>
 </div>
 
