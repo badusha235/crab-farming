@@ -2,6 +2,7 @@
   "appId": "com.crabfarm.offline",
   "appName": "Crab Farm",
   "webDir": "www",
+  "backgroundColor": "#0B2545",
   "server": {
     "androidScheme": "https"
   },
